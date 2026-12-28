@@ -275,7 +275,27 @@
      * ===================================================================== */
 
     const PEER_LOCAL_HREF = './index.html';
-    const PEER_DRIVE_URL = 'index.html"M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/>' },
+    const PEER_DRIVE_URL = 'index.html';
+    function getPeerLinkConfig() {
+      const host = (typeof location !== 'undefined' && location.hostname) ? location.hostname : '';
+      const proto = (typeof location !== 'undefined' && location.protocol) ? location.protocol : '';
+      if (host.includes('google') || ['about:', 'blob:', 'data:'].includes(proto)) {
+        return { href: PEER_DRIVE_URL, target: '_blank', rel: 'noopener noreferrer' };
+      }
+      return { href: PEER_LOCAL_HREF, target: '_self', rel: '' };
+    }
+
+    const TODAY_ISO = '2026-12-27';
+    const WEEKDAYS = ['月', '火', '水', '木', '金', '土', '日'];
+
+    const TEMP_META = {
+      dry:     { label: 'ドライ',     detail: 'ドライ(常温)',     cls: 'tint-chart2', colorKey: 'chart2' },
+      chilled: { label: 'チルド',     detail: 'チルド(冷蔵)',     cls: 'tint-chart1', colorKey: 'chart1' },
+      frozen:  { label: 'フローズン', detail: 'フローズン(冷凍)', cls: 'tint-chart3', colorKey: 'chart3' }
+    };
+
+    const MASTER_SCREENS = [
+      { id: 'depots',   group: 'A. 拠点・取引先マスタ', label: '拠点マスタ',           sub: '営業所・物流センターの基本情報・稼働時間・地図座標・外部WMS拠点コード', icon: '<path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/>' },
       { id: 'shippers', group: 'A. 拠点・取引先マスタ', label: '荷主・納品先マスタ',   sub: '荷主契約・ERP請求先コード・納品先の指定時間枠・車格/PG制限・WMS店舗コード', icon: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M21 10c0 4.5-4.5 8-4.5 8s-4.5-3.5-4.5-8a4.5 4.5 0 0 1 9 0Z"/>' },
       { id: 'partners', group: 'A. 拠点・取引先マスタ', label: '協力会社マスタ',       sub: '傭車先の契約区分・支払サイト・ERP仕入先コード・ポータル利用状態', icon: '<rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M12 6h.01"/><path d="M12 10h.01"/><path d="M12 14h.01"/><path d="M16 10h.01"/><path d="M16 14h.01"/><path d="M8 10h.01"/><path d="M8 14h.01"/>' },
       { id: 'vehicles', group: 'B. 車両・ドライバー・コース', label: '車両マスタ',     sub: '車両スペック・温度帯（2層式含む）・PG有無・3軸積載上限・車検満了・原価基準', icon: '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>' },

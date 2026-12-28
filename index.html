@@ -1998,7 +1998,26 @@
     }
 
     const PEER_LOCAL_HREF = './master.html';
-    const PEER_DRIVE_URL = 'master.html"REGION:${rg}">【${rg}エリア】(${cnt}拠点)</option>`;
+    const PEER_DRIVE_URL = 'master.html';
+    function getPeerLinkConfig() {
+      const host = (typeof location !== 'undefined' && location.hostname) ? location.hostname : '';
+      const proto = (typeof location !== 'undefined' && location.protocol) ? location.protocol : '';
+      if (host.includes('google') || ['about:', 'blob:', 'data:'].includes(proto)) {
+        return { href: PEER_DRIVE_URL, target: '_blank', rel: 'noopener noreferrer' };
+      }
+      return { href: PEER_LOCAL_HREF, target: '_self', rel: '' };
+    }
+
+    function renderChrome() {
+      const scr = SCREENS.find(s => s.id === STATE.ui.currentScreen) || SCREENS[0];
+      document.getElementById('headerTitle').textContent = scr.label;
+      document.getElementById('headerSubtitle').textContent = scr.sub;
+      const dfEl = document.getElementById('depotFilter');
+      if (dfEl) {
+        const regions = ['東北', '関東', '中部'];
+        const regOpts = regions.map(rg => {
+          const cnt = DEPOTS.filter(d => d.region === rg).length;
+          return `<option value="REGION:${rg}">【${rg}エリア】(${cnt}拠点)</option>`;
         }).join('');
         const depOpts = DEPOTS.map(d => `<option value="${esc(d.id)}">[${esc(d.region)}] ${esc(d.id)} ${esc(d.name)}</option>`).join('');
         dfEl.innerHTML = `<option value="ALL">全営業所 (${DEPOTS.length}拠点・東北/関東/中部)</option>` + regOpts + depOpts;
