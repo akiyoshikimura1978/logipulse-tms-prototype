@@ -35,7 +35,7 @@
       --chart-6: #9333ea;
     }
   </style>
-      <style>
+          <style>
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -184,6 +184,12 @@
       color: var(--foreground);
       pointer-events: none;
     }
+    @media print {
+      #sidebar, #sidebarBackdrop, header, #toastHost, #modalHost, .no-print { display: none !important; }
+      body { background: #ffffff !important; color: #0f172a !important; }
+      #mainContent { padding: 0 !important; }
+      #instructionSheetPrintArea { border: none !important; box-shadow: none !important; width: 100% !important; max-width: none !important; }
+    }
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased">
@@ -217,7 +223,7 @@
             <span class="px-1.5 py-0.5 rounded tint-primary border font-semibold">MVP v0</span>
           </div>
           <p class="mt-1 text-[var(--muted-foreground)] leading-relaxed">
-            全11画面が同一データで連動します（法定点呼・アルコール管理を含む）。ジオフェンス・IoT温度監視・車載テレマティクスはMVP対象外です。
+            全12画面が同一データで連動します（法定点呼・デジタル運行指示書を含む）。ジオフェンス・IoT温度監視・車載テレマティクスはMVP対象外です。
           </p>
         </div>
         <div class="flex items-center gap-1.5">
@@ -686,6 +692,253 @@
       return list;
     }
 
+
+    /* ---------- デジタル運行指示書・高速道路ルート指定（案1） ---------- */
+    const INSTRUCTION_STATUS_META = {
+      draft:     { label: '未発行（下書き）',   short: '未発行',   cls: 'tint-muted' },
+      issued:    { label: '発行済・未確認',     short: '未確認',   cls: 'tint-warning' },
+      confirmed: { label: 'ドライバー確認済',   short: '確認済',   cls: 'tint-success' },
+      revised:   { label: '改訂・要再確認',     short: '要再確認', cls: 'tint-error' }
+    };
+    const EXPRESSWAY_POLICY_META = {
+      specified:       { label: '高速利用（指定区間）',       short: '高速指定', cls: 'tint-primary' },
+      congestion_only: { label: '渋滞・遅延時のみ利用可',     short: '渋滞時可', cls: 'tint-warning' },
+      local_only:      { label: '一般道優先（高速原則不可）', short: '一般道',   cls: 'tint-muted' }
+    };
+    const EXPRESSWAY_PRESETS = [
+      { region: '関東', road: '首都高湾岸線',   entryIc: '大井南IC',     exitIc: '銀座/有明出口', etcMode: 'ETC必須',     note: '高さ制限・車線変更注意' },
+      { region: '関東', road: '首都高横羽線',   entryIc: '平和島出入口', exitIc: 'みなとみらい',  etcMode: 'ETC必須',     note: '京浜方面定時便指定' },
+      { region: '関東', road: '東北自動車道',   entryIc: '川口JCT',      exitIc: '宇都宮IC',      etcMode: 'ETC必須',     note: '北関東配送・佐野SA休憩推奨' },
+      { region: '関東', road: '東京外環道',     entryIc: '川口西IC',     exitIc: '三郷JCT',       etcMode: 'ETC必須',     note: '環七混雑回避用' },
+      { region: '関東', road: '東関東自動車道', entryIc: '湾岸習志野IC', exitIc: '成田IC',        etcMode: 'ETC/現金可', note: '空港周辺速度制限注意' },
+      { region: '関東', road: '常磐自動車道',   entryIc: '三郷JCT',      exitIc: '水戸IC',        etcMode: 'ETC必須',     note: '守谷SA休憩可' },
+      { region: '関東', road: '中央自動車道',   entryIc: '高井戸IC',     exitIc: '八王子IC',      etcMode: 'ETC必須',     note: '小仏トンネル渋滞注意' },
+      { region: '東北', road: '東北自動車道',   entryIc: '仙台宮城IC',   exitIc: '盛岡南IC',      etcMode: 'ETC必須',     note: '凍結注意・チェーン携行' },
+      { region: '東北', road: '山形自動車道',   entryIc: '村田JCT',      exitIc: '山形蔵王IC',    etcMode: 'ETC必須',     note: '笹谷トンネル降雪規制注意' },
+      { region: '東北', road: '三陸自動車道',   entryIc: '仙台港北IC',   exitIc: '石巻港IC',      etcMode: '無料/ETC',   note: '無料区間・強風横風注意' },
+      { region: '東北', road: '磐越自動車道',   entryIc: '郡山JCT',      exitIc: '会津若松IC',    etcMode: 'ETC/現金可', note: '冬期タイヤ・除雪車注意' },
+      { region: '中部', road: '東名高速道路',   entryIc: '小牧IC',       exitIc: '豊田/岡崎IC',   etcMode: 'ETC必須',     note: '上郷SA休憩可' },
+      { region: '中部', road: '伊勢湾岸道',     entryIc: '豊田JCT',      exitIc: '四日市JCT',     etcMode: 'ETC必須',     note: '名港トリトン強風注意' },
+      { region: '中部', road: '名神・北陸道',   entryIc: '小牧IC',       exitIc: '金沢西IC',      etcMode: 'ETC必須',     note: '長距離便・中間休憩徹底' },
+      { region: '中部', road: '新東名高速道路', entryIc: '新静岡IC',     exitIc: '浜松浜北IC',    etcMode: 'ETC必須',     note: '本線渋滞時の標準ルート' }
+    ];
+
+    function getStoreSiteNote(order) {
+      if (!order) return '搬入口確認の上で安全作業';
+      const st = String(order.store || '');
+      const notes = [];
+      if (st.includes('品川')) notes.push('裏口地下バース（高さ3.2m）');
+      else if (st.includes('銀座')) notes.push('搬入口予約制・台車養生必須');
+      else if (st.includes('豊洲')) notes.push('入場証受付・指定レーン待機');
+      else if (st.includes('名駅') || st.includes('栄')) notes.push('地下搬入口順番待ち・エンジン停止');
+      else if (st.includes('仙台駅前')) notes.push('荷捌き場30分制限・早朝搬入注意');
+      else if (st.includes('山形') || st.includes('盛岡')) notes.push('冬季路面凍結・バース前段差注意');
+      if (order.maxTon <= 2) notes.push('狭路進入注意・2t車限定');
+      if (order.needPG) notes.push('パワーゲート荷役・ストッパー必須');
+      if (order.temp === 'frozen') notes.push('冷凍(-18℃以下)庫内温度手入力');
+      else if (order.temp === 'chilled') notes.push('チルド(0〜5℃)庫内温度手入力');
+      return notes.length ? notes.join(' ／ ') : '通常納品（時間枠順守・受領サイン）';
+    }
+
+    function pickDefaultExpresswayForTrip(trip, v, dep) {
+      const reg = dep ? dep.region : '関東';
+      const depId = trip.depotId;
+      if (!trip.stops || trip.stops.length === 0) {
+        return { policy: 'local_only', segs: [], note: '待機便（配車確定後に高速ルートを指定）' };
+      }
+      if (depId === 'DEP-01') {
+        const isSouth = trip.id === 'TRP-102' || trip.id === 'TRP-108';
+        const p = isSouth ? EXPRESSWAY_PRESETS[1] : EXPRESSWAY_PRESETS[0];
+        return {
+          policy: 'specified',
+          segs: [{ road: p.road, entryIc: p.entryIc, exitIc: p.exitIc, etcMode: p.etcMode, note: p.note }],
+          note: '都心渋滞時は湾岸線→一般道迂回も可（配車デスクへ連絡）'
+        };
+      }
+      if (depId === 'DEP-02') {
+        const p = (trip.distanceKm >= 80) ? EXPRESSWAY_PRESETS[2] : EXPRESSWAY_PRESETS[3];
+        return {
+          policy: 'specified',
+          segs: [{ road: p.road, entryIc: p.entryIc, exitIc: p.exitIc, etcMode: p.etcMode, note: p.note }],
+          note: '帰庫時は外環道利用可（ETCカード確認）'
+        };
+      }
+      if (depId === 'DEP-03') {
+        const p = (trip.distanceKm >= 90) ? EXPRESSWAY_PRESETS[5] : EXPRESSWAY_PRESETS[4];
+        return {
+          policy: 'congestion_only',
+          segs: [{ road: p.road, entryIc: p.entryIc, exitIc: p.exitIc, etcMode: p.etcMode, note: p.note }],
+          note: 'R14/R357で15分以上遅延見込みの場合に限り高速利用可'
+        };
+      }
+      if (depId === 'DEP-04') {
+        if (v && v.id === 'TRK-119') {
+          const p = EXPRESSWAY_PRESETS[8];
+          return {
+            policy: 'specified',
+            segs: [
+              { road: p.road, entryIc: p.entryIc, exitIc: p.exitIc, etcMode: p.etcMode, note: '笹谷トンネル降雪規制・徐行厳守' }
+            ],
+            note: '降雪規制強化時は関沢IC方面への一般道迂回・チェーン携行'
+          };
+        }
+        const p = (trip.distanceKm >= 110) ? EXPRESSWAY_PRESETS[7] : EXPRESSWAY_PRESETS[9];
+        return {
+          policy: 'specified',
+          segs: [{ road: p.road, entryIc: p.entryIc, exitIc: p.exitIc, etcMode: p.etcMode, note: p.note }],
+          note: '東北エリア冬季路面凍結につき車間距離を確保'
+        };
+      }
+      if (depId === 'DEP-05') {
+        const p = EXPRESSWAY_PRESETS[10];
+        return {
+          policy: 'specified',
+          segs: [{ road: p.road, entryIc: p.entryIc, exitIc: p.exitIc, etcMode: p.etcMode, note: p.note }],
+          note: '磐梯熱海〜猪苗代間は積雪・吹雪情報を事前確認'
+        };
+      }
+      if (depId === 'DEP-06') {
+        const p = (trip.distanceKm >= 110) ? EXPRESSWAY_PRESETS[12] : EXPRESSWAY_PRESETS[11];
+        return {
+          policy: 'specified',
+          segs: [{ road: p.road, entryIc: p.entryIc, exitIc: p.exitIc, etcMode: p.etcMode, note: p.note }],
+          note: '名二環・伊勢湾岸の工事規制情報を出庫前に確認'
+        };
+      }
+      const p = EXPRESSWAY_PRESETS[14];
+      return {
+        policy: reg === '中部' ? 'specified' : 'congestion_only',
+        segs: [{ road: p.road, entryIc: p.entryIc, exitIc: p.exitIc, etcMode: p.etcMode, note: p.note }],
+        note: '日本坂トンネル事故渋滞時は新東名へ迂回指定'
+      };
+    }
+
+    function buildInstructionsForDate(dateIso, vehicles, trips) {
+      const delta = diffDaysFromToday(dateIso);
+      const depMap = {};
+      DEPOTS.forEach(d => { depMap[d.id] = d; });
+      const vehMap = {};
+      (vehicles || []).forEach(v => { vehMap[v.id] = v; });
+
+      return (trips || []).map(t => {
+        const v = vehMap[t.vehicleId];
+        const dep = depMap[t.depotId];
+        const mgr = ROLLCALL_MANAGERS[t.depotId] || ROLLCALL_MANAGER_LIST[0];
+        const mgrShort = mgr.split('（')[0];
+        const hasStops = t.stops && t.stops.length > 0;
+        const expDef = pickDefaultExpresswayForTrip(t, v, dep);
+        const startHHMM = ((v && v.shiftWindow) || '06:30–16:00').split('–')[0] || '06:30';
+        const issuedAt = `${fromMin(Math.max(300, toMin(startHHMM) - 25))}:00`;
+        const confirmedAt = `${fromMin(Math.max(310, toMin(startHHMM) - 12))}:00`;
+        const restStart = fromMin(Math.min(1080, toMin(startHHMM) + 270));
+        const restEnd = fromMin(Math.min(1110, toMin(startHHMM) + 300));
+        const restLoc = dep?.region === '東北' ? '菅生PA / 吾妻PA' : dep?.region === '中部' ? '上郷SA / 牧之原SA' : '大黒PA / 佐野SA';
+
+        let version = 1;
+        let status = 'draft';
+        let changeDiffs = [];
+        let history = [];
+
+        if (delta === 0) {
+          if (!hasStops) {
+            status = 'draft';
+          } else if (v && v.id === 'TRK-119') {
+            version = 2;
+            status = 'revised';
+            changeDiffs = [{
+              version: 2, time: '09:08', kind: 'route',
+              summary: '高速ルート指定変更：笹谷トンネル降雪規制のため山形道［村田JCT→山形蔵王IC］徐行・チェーン携行指定を追記'
+            }];
+            history = [
+              { time: '09:08:15', actor: mgrShort, action: 'v2 改訂発行（高速道路ルート指定を更新しPWA再通知）' },
+              { time: confirmedAt, actor: v.driverName, action: 'v1 をPWAで受領確認済' },
+              { time: issuedAt, actor: mgrShort, action: 'v1 発行（初期配車確定）' }
+            ];
+          } else if (v && ['TRK-106', 'TRK-118', 'TRK-124'].includes(v.id)) {
+            status = 'issued';
+            history = [{ time: issuedAt, actor: mgrShort, action: 'v1 発行（ドライバー受領確認待ち）' }];
+          } else {
+            status = 'confirmed';
+            history = [
+              { time: confirmedAt, actor: v ? v.driverName : 'ドライバー', action: 'v1 をPWAで受領確認済' },
+              { time: issuedAt, actor: mgrShort, action: 'v1 発行' }
+            ];
+          }
+        } else if (delta < 0) {
+          status = hasStops ? 'confirmed' : 'draft';
+          if (hasStops) {
+            history = [
+              { time: confirmedAt, actor: v ? v.driverName : 'ドライバー', action: 'v1 を受領確認済（法定1年保管）' },
+              { time: issuedAt, actor: mgrShort, action: 'v1 発行' }
+            ];
+          }
+        } else {
+          status = 'draft';
+        }
+
+        return {
+          tripId: t.id,
+          vehicleId: t.vehicleId,
+          depotId: t.depotId,
+          version,
+          status,
+          issuedBy: mgrShort,
+          issuedAt: status === 'draft' ? '' : issuedAt,
+          confirmedAt: status === 'confirmed' ? confirmedAt : '',
+          confirmedBy: status === 'confirmed' ? (v ? v.driverName : '') : '',
+          confirmedSynced: true,
+          expresswayPolicy: expDef.policy,
+          expresswaySegments: expDef.segs,
+          expresswayNote: expDef.note,
+          restPlan: hasStops ? `${restStart}–${restEnd}（30分）／ 推奨: ${restLoc}` : '待機指示（配車確定時に指定）',
+          emergencyContact: `配車デスク直通 03-5555-0199 ／ ${mgrShort}（${dep ? dep.short : ''}）`,
+          safetyNote: v && v.ownership === 'partner'
+            ? '時間枠順守・温度管理記録・荷待ち30分超時は配車デスクへ連絡（社内原価情報は非表示）'
+            : '速度順守・バック時周囲確認・連続運転4h前に必ず30分休憩・荷待ち30分超は即連絡',
+          changeDiffs,
+          history
+        };
+      });
+    }
+
+    function getInstructionByTrip(tripId) {
+      STATE.instructions = STATE.instructions || [];
+      let ins = STATE.instructions.find(x => x.tripId === tripId);
+      if (!ins) {
+        const t = getTrip(tripId);
+        if (!t) return null;
+        const built = buildInstructionsForDate(STATE.ui.activeDate, STATE.vehicles, [t]);
+        ins = built[0];
+        STATE.instructions.push(ins);
+      }
+      return ins;
+    }
+
+    function recordInstructionRevision(tripId, kind, summary) {
+      const ins = getInstructionByTrip(tripId);
+      const t = getTrip(tripId);
+      const v = t ? getVehicle(t.vehicleId) : null;
+      if (!ins || !t) return;
+      if (ins.status === 'draft') return;
+      const nowFull = formatNowTime();
+      const mgr = (STATE.ui.rollCallManagerName || ROLLCALL_MANAGERS[t.depotId] || ROLLCALL_MANAGER_LIST[0]).split('（')[0];
+      ins.version = (ins.version || 1) + 1;
+      ins.status = 'revised';
+      ins.issuedBy = mgr;
+      ins.issuedAt = nowFull;
+      ins.confirmedAt = '';
+      ins.confirmedBy = '';
+      ins.changeDiffs = ins.changeDiffs || [];
+      ins.changeDiffs.unshift({ version: ins.version, time: nowFull.slice(0, 5), kind, summary });
+      ins.history = ins.history || [];
+      ins.history.unshift({ time: nowFull, actor: mgr, action: `v${ins.version} 自動改訂発行（${summary}）` });
+      STATE.ui.sseLogs.unshift({
+        time: nowFull.slice(0, 5),
+        text: `【運行指示書 v${ins.version} 改訂】${t.vehicleId}${v ? `(${v.driverName})` : ''}：${summary}`,
+        unread: true
+      });
+    }
+
     function createInitialState() {
       const partners = [
         { id: 'PTR-01', name: '関東ロジスティクス株式会社', area: '東京・埼玉・幹線', contact: '高橋 部長', rateType: '4t/10t車建て＋距離割増' },
@@ -1065,6 +1318,7 @@
 
 
       const rollCalls = buildRollCallsForDate(BASE_TODAY_ISO, vehicles, trips);
+      const instructions = buildInstructionsForDate(BASE_TODAY_ISO, vehicles, trips);
 
       return {
         depots: DEPOTS,
@@ -1077,6 +1331,7 @@
         apiKeys,
         incidentReports,
         rollCalls,
+        instructions,
         ui: {
           currentScreen: 'timeline',
           depotFilter: 'ALL',
@@ -1154,7 +1409,12 @@
           pwaRollCallInspectionNote: '',
           pwaRollCallLicense: true,
           pwaRollCallPostVehicleOk: true,
-          pwaRollCallPostNote: ''
+          pwaRollCallPostNote: '',
+          selectedInstructionTripId: 'TRP-101',
+          instructionStatusFilter: 'all',
+          instructionOwnershipFilter: 'all',
+          instructionSearch: '',
+          instructionDraftSegments: []
         }
       };
     }
@@ -1166,7 +1426,8 @@
       trips: STATE.trips,
       integrationLogs: STATE.integrationLogs,
       incidentReports: STATE.incidentReports,
-      rollCalls: STATE.rollCalls
+      rollCalls: STATE.rollCalls,
+      instructions: STATE.instructions
     }));
     let DAY_CACHE = {};
     let replayTimer = null;
@@ -1390,6 +1651,7 @@
       }
 
       base.rollCalls = buildRollCallsForDate(dateIso, base.vehicles, base.trips);
+      base.instructions = buildInstructionsForDate(dateIso, base.vehicles, base.trips);
       return base;
     }
 
@@ -1401,7 +1663,8 @@
           trips: STATE.trips,
           integrationLogs: STATE.integrationLogs,
           incidentReports: STATE.incidentReports,
-          rollCalls: STATE.rollCalls
+          rollCalls: STATE.rollCalls,
+          instructions: STATE.instructions
         };
       }
       if (!DAY_CACHE[dateIso]) {
@@ -1493,7 +1756,8 @@
         trips: STATE.trips,
         integrationLogs: STATE.integrationLogs,
         incidentReports: STATE.incidentReports,
-        rollCalls: STATE.rollCalls
+        rollCalls: STATE.rollCalls,
+        instructions: STATE.instructions
       };
 
       const next = DAY_CACHE[targetIso] || buildDaySnapshot(targetIso);
@@ -1504,6 +1768,7 @@
       STATE.integrationLogs = next.integrationLogs;
       STATE.incidentReports = next.incidentReports;
       STATE.rollCalls = next.rollCalls || buildRollCallsForDate(targetIso, next.vehicles, next.trips);
+      STATE.instructions = next.instructions || buildInstructionsForDate(targetIso, next.vehicles, next.trips);
       STATE.ui.activeDate = targetIso;
 
       if (replayTimer) {
@@ -2119,7 +2384,8 @@
       { id: 'drivers',     group: '配車・オーダ管理', label: '全ドライバー一覧',   sub: '自社・傭車ドライバー一覧・担当車両仕様・本日の稼働/積載・2024年問題ステータス', icon: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>' },
       { id: 'fleet',       group: '動態・現場・傭車', label: '動態管制マップ',     sub: 'リアルタイム位置・走行軌跡リプレイ・動的ETA・未納品ストップ他車両振替', icon: '<polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/>' },
       { id: 'rollcall',    group: '動態・現場・傭車', label: '点呼・アルコール管理', sub: '法定点呼（乗務前・中間・乗務後）・アルコール検知・日常点検承認・法定点呼簿CSV出力', icon: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>' },
-      { id: 'driver',      group: '動態・現場・傭車', label: 'ドライバーPWA',      sub: '法定点呼申告・IndexedDBオフライン同期・個口QR/バーコード検品・電子受領(POD)サイン', icon: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>' },
+      { id: 'instructions', group: '動態・現場・傭車', label: 'デジタル運行指示書', sub: '法定運行指示書・高速道路ルート指定・版数管理（再配車自動改訂）・PWA受領確認・A4印刷', icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/>' },
+      { id: 'driver',      group: '動態・現場・傭車', label: 'ドライバーPWA',      sub: '法定点呼申告・運行指示書確認・オフライン同期・QR検品・電子受領(POD)サイン', icon: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>' },
       { id: 'partner',     group: '動態・現場・傭車', label: '協力会社ポータル',   sub: '傭車配車依頼の受託/辞退・車両/ドライバー割当・傭車支払明細', icon: '<path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/>' },
       { id: 'pnl',         group: '収支・連携・公開', label: '収支・予実分析',     sub: '荷主請求タリフ×傭車支払タリフ・便別粗利・定時率＆荷待ち時間KPI', icon: '<line x1="12" x2="12" y1="20" y2="10"/><line x1="18" x2="18" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="16"/>' },
       { id: 'integration', group: '収支・連携・公開', label: '外部連携ハブ',       sub: 'Canonical標準モデル・REST API/Webhook・標準CSV入出力・冪等性ログ', icon: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>' },
@@ -2227,6 +2493,19 @@
           else if (st === 'submitted' || st === 'pending_driver') need++;
         });
         if (blocked > 0) return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-error border">${need}</span>`;
+        if (need > 0) return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-warning border">${need}</span>`;
+        return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tint-success border">済</span>`;
+      }
+      if (screenId === 'instructions') {
+        const activeTrips = STATE.trips.filter(t => t.stops.length > 0 && matchesDepot(t.depotId));
+        let revised = 0, need = 0;
+        activeTrips.forEach(t => {
+          const ins = getInstructionByTrip(t.id);
+          if (!ins) return;
+          if (ins.status === 'revised') { revised++; need++; }
+          else if (ins.status === 'issued' || ins.status === 'draft') need++;
+        });
+        if (revised > 0) return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-error border">${need}</span>`;
         if (need > 0) return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-warning border">${need}</span>`;
         return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tint-success border">済</span>`;
       }
@@ -2679,6 +2958,7 @@
       } else {
         STATE.ui.selectedOrderId = o.id;
       }
+      recordInstructionRevision(t.id, 'add', `立寄先追加：${o.id} ${o.store}（${o.twStart}–${o.twEnd}）`);
       if (errors.length > 0) {
         showToast(`制約違反を検知: ${errors[0].msg}`, 'error');
       } else {
@@ -2693,6 +2973,7 @@
       const o = getOrder(orderId);
       if (!t || !o) return;
       t.stops = t.stops.filter(s => s.orderId !== orderId);
+      recordInstructionRevision(t.id, 'remove', `立寄先解除：${o.id} ${o.store} を未配車へ戻し`);
       showToast(`${o.store} を未配車プールに戻しました`, 'info');
       renderAll();
     }
@@ -2714,6 +2995,7 @@
         if (s.status !== 'delivered') s.eta = fromMin(cur + 6);
         cur += (o ? o.unloadMin : 20) + 25;
       });
+      recordInstructionRevision(t.id, 'reorder', '巡回順・予定時刻を変更');
       showToast('配送順を更新し、予定時刻を再計算しました', 'info');
       renderAll();
     }
@@ -3684,9 +3966,16 @@
                           <span class="px-2 py-0.5 rounded-full border text-xs font-bold tabular-nums shrink-0 ${t.stops.length ? 'tint-primary' : 'tint-muted'}">${t.stops.length}件</span>
                         </div>
 
-                        <div class="flex items-center justify-between text-xs tabular-nums">
+                        <div class="flex items-center justify-between text-xs tabular-nums gap-1">
                           <span class="font-semibold ${sched.hasActivity ? '' : 'text-[var(--muted-foreground)]'}">${esc(sched.spanLabel)}</span>
-                          <span class="text-[var(--muted-foreground)]">${t.partnerStatus === 'requested' ? '受託待' : `${t.distanceKm}km`}</span>
+                          <span class="flex items-center gap-1.5">
+                            ${(() => {
+                              const tIns = getInstructionByTrip(t.id);
+                              const iMeta = INSTRUCTION_STATUS_META[tIns?.status || 'draft'];
+                              return `<button type="button" onclick="event.stopPropagation(); openInstructionForTrip('${t.id}');" class="px-1.5 py-0.5 rounded border text-xs font-semibold ${iMeta.cls} hover:opacity-85" title="デジタル運行指示書を開く">指示書v${tIns?.version || 1}</button>`;
+                            })()}
+                            <span class="text-[var(--muted-foreground)]">${t.partnerStatus === 'requested' ? '受託待' : `${t.distanceKm}km`}</span>
+                          </span>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2 text-xs tabular-nums">
@@ -4687,6 +4976,8 @@
       toT.status = 'in_transit';
 
       const toV = getVehicle(toT.vehicleId);
+      recordInstructionRevision(fromT.id, 'remove', `動的再配車により除外：${o.id} ${o.store} → ${toT.vehicleId}`);
+      recordInstructionRevision(toT.id, 'add', `動的再配車により追加：${o.id} ${o.store}（${fromT.vehicleId}から振替・新ETA ${moved.eta}）`);
       STATE.ui.sseLogs.unshift({
         time: '09:35',
         text: `【動的再配車】${o.store} が ${fromT.vehicleId} → ${toT.vehicleId}(${toV.driverName}) へ振替られました (新ETA ${moved.eta})`,
@@ -6457,6 +6748,7 @@
                           ${status === 'blocked' ? '再確認・対応' : status === 'approved' ? '詳細・履歴' : '点呼執行'}
                         </button>
                         ${type === 'pre' && status === 'approved' ? `<button onclick="openRollCallModal('${v.id}','post')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">乗務後点呼</button>` : ''}
+                        ${r.trip ? `<button onclick="openInstructionForTrip('${r.trip.id}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">指示書</button>` : ''}
                         <button onclick="STATE.ui.driverVehicleId='${v.id}'; STATE.ui.driverTab='rollcall'; navigate('driver');" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">PWA</button>
                       </div>
                     </td>
@@ -6902,6 +7194,777 @@
       renderAll();
     }
 
+
+    /* =====================================================================
+     * SCREEN: デジタル運行指示書・高速道路ルート指定（案1）
+     * ===================================================================== */
+
+    function openInstructionForTrip(tripId) {
+      if (!tripId || !getTrip(tripId)) return;
+      STATE.ui.selectedInstructionTripId = tripId;
+      navigate('instructions');
+    }
+
+    function updateInstructionSearch(val, caretPos, ev) {
+      if (ev && ev.isComposing) return;
+      STATE.ui.instructionSearch = String(val || '');
+      const host = document.getElementById('instructionListHost');
+      if (host) host.innerHTML = renderInstructionListHtml();
+      const inp = document.getElementById('instructionSearchInput');
+      if (inp && document.activeElement !== inp) {
+        try {
+          inp.focus({ preventScroll: true });
+          if (typeof caretPos === 'number') inp.setSelectionRange(caretPos, caretPos);
+        } catch (_) {}
+      }
+    }
+
+    function getFilteredInstructionTrips() {
+      const sf = STATE.ui.instructionStatusFilter || 'all';
+      const of = STATE.ui.instructionOwnershipFilter || 'all';
+      const q = (STATE.ui.instructionSearch || '').trim().toLowerCase();
+      const rows = STATE.trips
+        .filter(t => matchesDepot(t.depotId))
+        .map(t => ({ t, v: getVehicle(t.vehicleId), ins: getInstructionByTrip(t.id), dep: getDepot(t.depotId) }))
+        .filter(r => r.v && r.ins);
+
+      const order = { revised: 0, issued: 1, draft: 2, confirmed: 3 };
+      rows.sort((a, b) => {
+        const aAct = a.t.stops.length > 0 ? 0 : 1;
+        const bAct = b.t.stops.length > 0 ? 0 : 1;
+        if (aAct !== bAct) return aAct - bAct;
+        return (order[a.ins.status] ?? 9) - (order[b.ins.status] ?? 9);
+      });
+
+      return rows.filter(r => {
+        if (sf !== 'all' && r.ins.status !== sf) return false;
+        if (of !== 'all' && r.v.ownership !== of) return false;
+        if (q) {
+          const segStr = (r.ins.expresswaySegments || []).map(s => `${s.road} ${s.entryIc} ${s.exitIc}`).join(' ');
+          const hay = [r.t.id, r.v.id, r.v.driverName, r.v.plate, r.dep?.name || '', r.dep?.short || '', segStr].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderInstructionListHtml() {
+      const rows = getFilteredInstructionTrips();
+      if (!rows.length) {
+        return `<div class="p-6 text-center text-xs text-[var(--muted-foreground)]">該当する運行指示書はありません。</div>`;
+      }
+      return rows.map(({ t, v, ins, dep }) => {
+        const isSel = STATE.ui.selectedInstructionTripId === t.id;
+        const meta = INSTRUCTION_STATUS_META[ins.status] || INSTRUCTION_STATUS_META.draft;
+        const ep = EXPRESSWAY_POLICY_META[ins.expresswayPolicy || 'specified'];
+        const firstSeg = ins.expresswaySegments?.[0];
+        return `
+          <button type="button" onclick="STATE.ui.selectedInstructionTripId='${t.id}'; renderAll();"
+            class="w-full text-left p-3 border-b border-[var(--border)] transition ${isSel ? 'bg-[var(--content)]' : 'surface-hover'}"
+            style="${isSel ? 'box-shadow: inset 4px 0 0 var(--primary);' : ins.status === 'revised' ? 'box-shadow: inset 4px 0 0 var(--error);' : ''}">
+            <div class="flex items-start justify-between gap-2 text-xs">
+              <div class="min-w-0">
+                <div class="font-bold flex flex-wrap items-center gap-1.5">
+                  <span class="font-mono text-[var(--primary)]">${esc(v.id)}</span>
+                  <span class="truncate">${esc(v.driverName)}</span>
+                  <span class="px-1.5 py-0.5 rounded border font-medium ${v.ownership === 'partner' ? 'tint-chart4' : 'tint-muted'}">${v.ownership === 'partner' ? '傭車' : '自社'}</span>
+                </div>
+                <div class="text-[var(--muted-foreground)] mt-0.5">${esc(dep ? dep.short : t.depotId)} ｜ ${esc(t.id)} ｜ ${t.stops.length}件・${t.distanceKm}km</div>
+              </div>
+              <div class="flex flex-col items-end gap-1 shrink-0">
+                <span class="px-1.5 py-0.5 rounded-full border font-semibold ${meta.cls}">${esc(meta.short)}</span>
+                <span class="font-mono font-bold text-[var(--muted-foreground)]">v${ins.version}</span>
+              </div>
+            </div>
+            <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+              <span class="px-1.5 py-0.5 rounded border font-semibold ${ep.cls}">${esc(ep.short)}</span>
+              ${firstSeg && ins.expresswayPolicy !== 'local_only'
+                ? `<span class="text-[var(--muted-foreground)] truncate max-w-[200px]">${esc(firstSeg.road)} ${esc(firstSeg.entryIc)}→${esc(firstSeg.exitIc)}</span>`
+                : `<span class="text-[var(--muted-foreground)]">${esc(ins.expresswayPolicy === 'local_only' ? '高速原則不可' : '区間未指定')}</span>`
+              }
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderInstructionMiniMapHtml(trip) {
+      const dep = getDepot(trip.depotId);
+      const pal = getThemePalette();
+      const mapStyle = (STATE.ui.mapStyle === 'svg' || STATE.ui.mapStyle === 'carto') ? STATE.ui.mapStyle : 'gsi';
+      const geoPts = [];
+      const stopsGeo = [];
+      if (dep) geoPts.push(resolveGeo(dep, false));
+      (trip.stops || []).forEach((s, i) => {
+        const o = getOrder(s.orderId);
+        if (!o) return;
+        const g = resolveGeo(o, true);
+        geoPts.push(g);
+        stopsGeo.push({ idx: i + 1, store: o.store, g, status: s.status });
+      });
+      if (!geoPts.length) {
+        return `<div class="rounded-lg border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--muted-foreground)]">立寄先が未割当のためルート図はありません。</div>`;
+      }
+      const vp = computeMercatorViewport(geoPts, 0.08, 0.30);
+      const px = lng => +(((lngToMx(lng) - vp.vmx) / vp.vmw) * 640).toFixed(1);
+      const py = lat => +(((latToMy(lat) - vp.vmy) / vp.vmh) * 420).toFixed(1);
+      const polyPts = [];
+      if (dep) {
+        const dg = resolveGeo(dep, false);
+        polyPts.push(`${px(dg.lng)},${py(dg.lat)}`);
+      }
+      stopsGeo.forEach(sg => polyPts.push(`${px(sg.g.lng)},${py(sg.g.lat)}`));
+      const haloStyle = `paint-order:stroke fill; stroke:${pal.card}; stroke-width:4px; stroke-linejoin:round;`;
+      const fallbackBgSvg = buildGeoFallbackBgSvg(pal, px, py, haloStyle);
+      const tilesHtml = buildMapTilesHtml(vp, mapStyle);
+      const depSvg = dep ? (() => {
+        const dg = resolveGeo(dep, false);
+        const dx = px(dg.lng), dy = py(dg.lat);
+        const dw = Math.max(40, dep.short.length * 12 + 12);
+        return `<rect x="${(dx - dw / 2).toFixed(1)}" y="${(dy - 10).toFixed(1)}" width="${dw}" height="20" rx="5" fill="${pal.foreground}" stroke="${pal.card}" stroke-width="1.8"/><text x="${dx}" y="${(dy + 4).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="${pal.background}">${esc(dep.short)}</text>`;
+      })() : '';
+      const stopSvgs = stopsGeo.map(sg => {
+        const sx = px(sg.g.lng), sy = py(sg.g.lat);
+        const fillCol = sg.status === 'delivered' ? pal.success : pal.primary;
+        return `<circle cx="${sx}" cy="${sy}" r="11" fill="${fillCol}" stroke="${pal.card}" stroke-width="2"/><text x="${sx}" y="${sy + 4}" text-anchor="middle" font-size="12" font-weight="700" fill="${pal.primaryFg}">${sg.idx}</text><text x="${sx}" y="${sy + 26}" text-anchor="middle" font-size="12" font-weight="700" fill="${pal.foreground}" style="${haloStyle}">${esc(sg.store.slice(0, 7))}</text>`;
+      }).join('');
+      return `
+        <div class="osm-stage rounded-lg border border-[var(--border)] overflow-hidden" data-map-style="${mapStyle}" data-osm-z="${vp.z}" style="aspect-ratio: 640 / 320; max-height: 280px;">
+          ${tilesHtml}
+          <svg class="osm-overlay-svg" width="100%" height="100%" viewBox="0 0 640 420" preserveAspectRatio="none" style="background:transparent;" role="img" aria-label="便別ルート図">
+            ${fallbackBgSvg}
+            ${polyPts.length >= 2 ? `<polyline points="${polyPts.join(' ')}" fill="none" stroke="${pal.card}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><polyline points="${polyPts.join(' ')}" fill="none" stroke="${pal.primary}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+            ${depSvg}
+            ${stopSvgs}
+          </svg>
+          ${buildMapAttributionHtml(vp, mapStyle)}
+        </div>
+      `;
+    }
+
+    function renderInstructionsScreen() {
+      const depotTrips = STATE.trips.filter(t => matchesDepot(t.depotId));
+      let confirmedCnt = 0, revisedCnt = 0, issuedCnt = 0, draftCnt = 0;
+      depotTrips.forEach(t => {
+        const ins = getInstructionByTrip(t.id);
+        if (!ins) return;
+        if (ins.status === 'confirmed') confirmedCnt++;
+        else if (ins.status === 'revised') revisedCnt++;
+        else if (ins.status === 'issued') issuedCnt++;
+        else draftCnt++;
+      });
+
+      const filtered = getFilteredInstructionTrips();
+      let selTrip = getTrip(STATE.ui.selectedInstructionTripId);
+      if (!selTrip || !matchesDepot(selTrip.depotId)) {
+        selTrip = filtered[0]?.t || depotTrips[0] || STATE.trips[0];
+        if (selTrip) STATE.ui.selectedInstructionTripId = selTrip.id;
+      }
+      const selV = selTrip ? getVehicle(selTrip.vehicleId) : null;
+      const selDep = selTrip ? getDepot(selTrip.depotId) : null;
+      const selIns = selTrip ? getInstructionByTrip(selTrip.id) : null;
+      const selLoad = selTrip ? computeTripLoad(selTrip) : { kgPct: 0, m3Pct: 0, cagePct: 0 };
+      const isPartner = selV && selV.ownership === 'partner';
+      const stMeta = INSTRUCTION_STATUS_META[selIns?.status || 'draft'];
+      const epMeta = EXPRESSWAY_POLICY_META[selIns?.expresswayPolicy || 'specified'];
+      const preRc = (!isPartner && selV) ? getRollCallRecord(selV.id, 'pre') : null;
+      const midRc = (!isPartner && selV) ? getRollCallRecord(selV.id, 'mid') : null;
+      const postRc = (!isPartner && selV) ? getRollCallRecord(selV.id, 'post') : null;
+
+      return `
+        <div class="no-print">${renderDateContextBar()}</div>
+
+        <div class="no-print grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <button type="button" onclick="STATE.ui.instructionStatusFilter='confirmed'; renderAll();" class="text-left rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 hover:border-[var(--primary)] transition">
+            <div class="text-[var(--muted-foreground)] font-medium">確認済（受領完了）</div>
+            <div class="mt-1 flex items-baseline gap-2 tabular-nums"><span class="text-2xl font-extrabold" style="color:var(--success);">${confirmedCnt}</span><span class="text-[var(--muted-foreground)] font-semibold">便</span></div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">ドライバーPWA受領確認済</div>
+          </button>
+          <button type="button" onclick="STATE.ui.instructionStatusFilter='revised'; renderAll();" class="text-left rounded-xl border ${revisedCnt>0?'tint-error':'border-[var(--border)] bg-[var(--card)]'} p-3.5 hover:opacity-90 transition">
+            <div class="font-medium ${revisedCnt>0?'':'text-[var(--muted-foreground)]'}">改訂・要再確認（v2+）</div>
+            <div class="mt-1 flex items-baseline gap-2 tabular-nums"><span class="text-2xl font-extrabold" style="color:${revisedCnt>0?'var(--error)':'var(--foreground)'};">${revisedCnt}</span><span class="text-[var(--muted-foreground)] font-semibold">便</span></div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">再配車・高速ルート変更等</div>
+          </button>
+          <button type="button" onclick="STATE.ui.instructionStatusFilter='issued'; renderAll();" class="text-left rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 hover:border-[var(--primary)] transition">
+            <div class="text-[var(--muted-foreground)] font-medium">発行済・未確認</div>
+            <div class="mt-1 flex items-baseline gap-2 tabular-nums"><span class="text-2xl font-extrabold" style="color:var(--warning);">${issuedCnt}</span><span class="text-[var(--muted-foreground)] font-semibold">便</span></div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">PWA確認タップ待ち</div>
+          </button>
+          <button type="button" onclick="STATE.ui.instructionStatusFilter='draft'; renderAll();" class="text-left rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 hover:border-[var(--primary)] transition">
+            <div class="text-[var(--muted-foreground)] font-medium">未発行（下書き）</div>
+            <div class="mt-1 flex items-baseline gap-2 tabular-nums"><span class="text-2xl font-extrabold text-[var(--foreground)]">${draftCnt}</span><span class="text-[var(--muted-foreground)] font-semibold">便</span></div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">待機便・翌日以降の事前予定</div>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <!-- Left Trip Instruction List -->
+          <section class="no-print lg:col-span-4 rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+            <div class="p-3 border-b border-[var(--border)] space-y-2 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-sm">運行指示書一覧</span>
+                <button type="button" onclick="issueAllDraftInstructions()" class="px-2.5 py-1 rounded border tint-primary font-semibold hover:opacity-85">未発行を一括発行</button>
+              </div>
+              <input id="instructionSearchInput" type="text" value="${esc(STATE.ui.instructionSearch || '')}"
+                oninput="updateInstructionSearch(this.value, this.selectionStart, event)"
+                placeholder="便ID・車両・運転手・高速道路名で検索..."
+                class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] text-xs focus:outline-none focus:border-[var(--primary)]"/>
+              <div class="flex flex-wrap gap-1">
+                ${[
+                  ['all', 'すべて'], ['revised', '要再確認'], ['issued', '未確認'], ['draft', '未発行'], ['confirmed', '確認済']
+                ].map(([k, lbl]) => `
+                  <button type="button" onclick="STATE.ui.instructionStatusFilter='${k}'; renderAll();" class="px-2 py-0.5 rounded-full border font-semibold ${STATE.ui.instructionStatusFilter===k?'tint-primary':'border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]'}">${lbl}</button>
+                `).join('')}
+              </div>
+              <div class="flex gap-1">
+                ${[['all', '全区分'], ['own', '自社便'], ['partner', '傭車便']].map(([k, lbl]) => `
+                  <button type="button" onclick="STATE.ui.instructionOwnershipFilter='${k}'; renderAll();" class="px-2 py-0.5 rounded border font-medium ${STATE.ui.instructionOwnershipFilter===k?'tint-chart4':'border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]'}">${lbl}</button>
+                `).join('')}
+              </div>
+            </div>
+            <div id="instructionListHost" class="max-h-[680px] overflow-y-auto thin-scroll">${renderInstructionListHtml()}</div>
+          </section>
+
+          <!-- Right A4 Instruction Sheet Preview -->
+          <section id="instructionSheetPrintArea" class="lg:col-span-8 rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden min-w-0">
+            ${!selTrip || !selV || !selIns ? `<div class="p-8 text-center text-xs text-[var(--muted-foreground)]">左の一覧から便を選択してください。</div>` : `
+              <!-- Action Toolbar -->
+              <div class="no-print px-4 py-2.5 border-b border-[var(--border)] bg-[var(--content)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" onclick="openInstructionEditModal('${selTrip.id}')" class="px-3 py-1.5 rounded-md font-bold hover:opacity-90" style="background:var(--primary); color:var(--primary-foreground);">高速ルート・指示編集</button>
+                  <button type="button" onclick="issueDispatchInstruction('${selTrip.id}')" class="px-3 py-1.5 rounded-md border tint-warning font-bold hover:opacity-85">発行 / PWA再通知</button>
+                  <button type="button" onclick="printDispatchInstruction('${selTrip.id}')" class="px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] font-semibold hover:border-[var(--primary)]">A4印刷 / PDF保存</button>
+                </div>
+                <button type="button" onclick="STATE.ui.driverVehicleId='${selV.id}'; navigate('driver');" class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--primary)] font-semibold hover:border-[var(--primary)]">PWAで確認 →</button>
+              </div>
+
+              <!-- A4 Sheet Body -->
+              <div class="p-4 sm:p-6 space-y-4 text-xs">
+                <!-- Document Header -->
+                <div class="pb-3 border-b-2 border-[var(--primary)] flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <h2 class="text-base sm:text-lg font-extrabold">${isPartner ? '協力会社向け 配車・運行指示書' : 'デジタル運行指示書（法定様式準拠）'}</h2>
+                      <span class="px-2 py-0.5 rounded border tint-primary font-mono font-bold">v${selIns.version}</span>
+                      <span class="px-2 py-0.5 rounded-full border font-semibold ${stMeta.cls}">${esc(stMeta.label)}</span>
+                    </div>
+                    <div class="text-[var(--muted-foreground)] mt-1 tabular-nums">
+                      運行日: <strong class="text-[var(--foreground)]">${esc(formatDateJa(STATE.ui.activeDate))}</strong>
+                      ／ 便ID: <strong class="font-mono text-[var(--foreground)]">${esc(selTrip.id)}</strong>
+                      ／ ${esc(selDep ? selDep.name : selTrip.depotId)}
+                    </div>
+                  </div>
+                  <div class="text-left sm:text-right text-[var(--muted-foreground)] tabular-nums space-y-0.5">
+                    <div>発行: ${selIns.issuedAt ? `${esc(selIns.issuedAt.slice(0,5))}（${esc(selIns.issuedBy)}）` : '未発行'}</div>
+                    <div>受領確認: <strong class="text-[var(--foreground)]">${selIns.confirmedAt ? `${esc(selIns.confirmedAt.slice(0,5))} 確認済` : '未確認'}</strong>${selIns.confirmedSynced ? '' : ' <span class="px-1 rounded border tint-warning">未同期</span>'}</div>
+                  </div>
+                </div>
+
+                <!-- Revision Diffs Banner -->
+                ${selIns.changeDiffs && selIns.changeDiffs.length > 0 ? `
+                  <div class="rounded-lg border tint-error p-3 space-y-1.5">
+                    <div class="font-bold">改訂差分履歴（運行途中の指示変更記録）</div>
+                    ${selIns.changeDiffs.slice(0, 4).map(d => `
+                      <div class="flex flex-wrap items-baseline gap-2 tabular-nums">
+                        <span class="px-1.5 py-0.5 rounded border bg-[var(--card)] border-[var(--border)] font-mono font-bold">v${d.version} ${esc(d.time)}</span>
+                        <span class="font-semibold text-[var(--foreground)]">${esc(d.summary)}</span>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : ''}
+
+                <!-- Basic Vehicle / Driver Info -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 bg-[var(--content)] rounded-lg border border-[var(--border)] p-3">
+                  <div>
+                    <div class="text-[var(--muted-foreground)]">担当ドライバー / 区分</div>
+                    <div class="font-bold text-sm mt-0.5">${esc(selV.driverName)} <span class="text-xs px-1.5 py-0.5 rounded border ${isPartner?'tint-chart4':'tint-muted'}">${isPartner?'傭車(協力会社)':'自社'}</span></div>
+                    <div class="text-[var(--muted-foreground)] mt-0.5">シフト: ${esc(selV.shiftWindow || '-')}</div>
+                  </div>
+                  <div>
+                    <div class="text-[var(--muted-foreground)]">車両 / 仕様</div>
+                    <div class="font-bold mt-0.5"><span class="font-mono">${esc(selV.id)}</span> ${esc(selV.plate)}</div>
+                    <div class="text-[var(--muted-foreground)] mt-0.5">${esc(formatVehicleSpec(selV))}</div>
+                  </div>
+                  <div>
+                    <div class="text-[var(--muted-foreground)]">走行距離 / 積載率・緊急連絡先</div>
+                    <div class="font-bold mt-0.5 tabular-nums">${selTrip.distanceKm}km ／ 重${selLoad.kgPct}% 容${selLoad.m3Pct}% 籠${selLoad.cagePct}%</div>
+                    <div class="text-[var(--muted-foreground)] mt-0.5">${esc(selIns.emergencyContact)}</div>
+                  </div>
+                </div>
+
+                <!-- Expressway Route Specification -->
+                <div class="rounded-lg border border-[var(--border)] overflow-hidden">
+                  <div class="px-3 py-2 bg-[var(--content)] border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="font-bold">🛣️ 高速道路ルート指定</span>
+                      <span class="px-2 py-0.5 rounded-full border font-semibold ${epMeta.cls}">${esc(epMeta.label)}</span>
+                    </div>
+                    <button type="button" onclick="openInstructionEditModal('${selTrip.id}')" class="no-print px-2 py-0.5 rounded border tint-primary font-semibold hover:opacity-85">高速ルート指定・編集</button>
+                  </div>
+                  <div class="p-3 space-y-2">
+                    ${selIns.expresswayPolicy === 'local_only' ? `
+                      <div class="text-[var(--muted-foreground)]">一般道優先での運行指示です（高速道路は原則利用不可。緊急・大幅遅延時は配車デスクへ連絡）。</div>
+                    ` : (!selIns.expresswaySegments || selIns.expresswaySegments.length === 0) ? `
+                      <div class="text-[var(--muted-foreground)]">利用する高速道路区間はまだ指定されていません。「高速ルート指定・編集」から登録してください。</div>
+                    ` : `
+                      <div class="overflow-x-auto thin-scroll">
+                        <table class="w-full border-collapse min-w-[560px]">
+                          <thead>
+                            <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
+                              <th class="py-1.5 px-2 font-semibold">#</th>
+                              <th class="py-1.5 px-2 font-semibold">路線名</th>
+                              <th class="py-1.5 px-2 font-semibold">乗車IC → 降車IC</th>
+                              <th class="py-1.5 px-2 font-semibold">ETC区分</th>
+                              <th class="py-1.5 px-2 font-semibold">運行条件・メモ</th>
+                            </tr>
+                          </thead>
+                          <tbody class="divide-y divide-[var(--border)]">
+                            ${selIns.expresswaySegments.map((seg, idx) => `
+                              <tr>
+                                <td class="py-1.5 px-2 font-mono font-bold">${idx + 1}</td>
+                                <td class="py-1.5 px-2 font-bold">${esc(seg.road)}</td>
+                                <td class="py-1.5 px-2 font-semibold text-[var(--primary)]">${esc(seg.entryIc)} → ${esc(seg.exitIc)}</td>
+                                <td class="py-1.5 px-2"><span class="px-1.5 py-0.5 rounded border bg-[var(--content)] border-[var(--border)] font-medium">${esc(seg.etcMode || 'ETC必須')}</span></td>
+                                <td class="py-1.5 px-2 text-[var(--muted-foreground)]">${esc(seg.note || '—')}</td>
+                              </tr>
+                            `).join('')}
+                          </tbody>
+                        </table>
+                      </div>
+                    `}
+                    ${selIns.expresswayNote ? `<div class="px-2.5 py-1.5 rounded bg-[var(--content)] border border-[var(--border)] text-[var(--foreground)]"><strong>特記:</strong> ${esc(selIns.expresswayNote)}</div>` : ''}
+                  </div>
+                </div>
+
+                <!-- Route Mini Map -->
+                <div class="space-y-1.5">
+                  <div class="font-bold">便別ルート図（出発拠点・巡回先）</div>
+                  ${renderInstructionMiniMapHtml(selTrip)}
+                </div>
+
+                <!-- Stops Schedule & Delivery Site Notes -->
+                <div class="rounded-lg border border-[var(--border)] overflow-hidden">
+                  <div class="px-3 py-2 bg-[var(--content)] border-b border-[var(--border)] font-bold">立寄先スケジュール＆納品先注意事項（${selTrip.stops.length}件）</div>
+                  ${selTrip.stops.length === 0 ? `<div class="p-4 text-center text-[var(--muted-foreground)]">割当ストップはありません。</div>` : `
+                    <div class="overflow-x-auto thin-scroll">
+                      <table class="w-full border-collapse min-w-[640px]">
+                        <thead>
+                          <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)]">
+                            <th class="py-2 px-2 font-semibold">順</th>
+                            <th class="py-2 px-2 font-semibold">納品先・住所・注意事項</th>
+                            <th class="py-2 px-2 font-semibold">時間枠 / 予定</th>
+                            <th class="py-2 px-2 font-semibold">温度帯・荷姿・PG</th>
+                            <th class="py-2 px-2 font-semibold">状況</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-[var(--border)]">
+                          ${selTrip.stops.map((st, idx) => {
+                            const o = getOrder(st.orderId);
+                            if (!o) return '';
+                            return `
+                              <tr>
+                                <td class="py-2 px-2 font-mono font-bold">#${idx + 1}</td>
+                                <td class="py-2 px-2">
+                                  <div class="font-bold">${esc(o.store)} <span class="font-mono font-normal text-[var(--muted-foreground)]">(${esc(o.id)})</span></div>
+                                  <div class="text-[var(--muted-foreground)]">${esc(o.address)}</div>
+                                  <div class="mt-0.5 font-medium" style="color:var(--warning);">注意: ${esc(getStoreSiteNote(o))}</div>
+                                </td>
+                                <td class="py-2 px-2 tabular-nums whitespace-nowrap">
+                                  <div>枠 ${esc(o.twStart)}–${esc(o.twEnd)}</div>
+                                  <div class="text-[var(--muted-foreground)]">予定 ${esc(st.plannedStart)} (${o.unloadMin}分)</div>
+                                </td>
+                                <td class="py-2 px-2 tabular-nums">
+                                  <span class="px-1.5 py-0.5 rounded border font-semibold ${TEMP_META[o.temp].cls}">${TEMP_META[o.temp].label}</span>
+                                  ${o.needPG ? `<span class="px-1.5 py-0.5 rounded border tint-chart4 font-semibold ml-1">PG必須</span>` : ''}
+                                  <div class="text-[var(--muted-foreground)] mt-0.5">${o.weightKg}kg / ${o.volumeM3}m³ / ${o.cages}籠 (${o.packages.length}個口)</div>
+                                </td>
+                                <td class="py-2 px-2 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded border bg-[var(--content)] border-[var(--border)] font-semibold">${esc(st.status === 'delivered' ? '完了' : st.status === 'arrived' || st.status === 'unloading' ? '荷役/到着' : '予定/走行')}</span></td>
+                              </tr>
+                            `;
+                          }).join('')}
+                        </tbody>
+                      </table>
+                    </div>
+                  `}
+                </div>
+
+                <!-- 2024 Problem Rest Plan & Roll-Call Linkage -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-3 space-y-1.5">
+                    <div class="font-bold">2024年問題・休憩指定</div>
+                    <div class="tabular-nums">予定拘束: <strong>${selV.dutyHours.toFixed(1)} / 13.0h</strong>　連続運転: <strong>${selV.continuousDriveHours.toFixed(1)} / 4.0h</strong></div>
+                    <div>指定休憩: <strong>${esc(selIns.restPlan)}</strong></div>
+                    <div class="text-[var(--muted-foreground)] pt-1 border-t border-[var(--border)]">${esc(selIns.safetyNote)}</div>
+                  </div>
+                  <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-3 space-y-1.5">
+                    <div class="font-bold">点呼・安全指示連動</div>
+                    ${isPartner ? `
+                      <div class="text-[var(--muted-foreground)]">協力会社（傭車）便のため、法定点呼・アルコールチェックは実運送会社側で実施・保管されます。社内の運賃原価・他荷主情報は本指示書に表示されません。</div>
+                    ` : `
+                      <div class="flex flex-wrap gap-1.5">
+                        ${[['乗務前', preRc], ['中間', midRc], ['乗務後', postRc]].map(([lbl, rc]) => {
+                          const sKey = rc ? rc.status : 'pending_driver';
+                          const m = ROLLCALL_STATUS_META[sKey] || ROLLCALL_STATUS_META.pending_driver;
+                          return `<span class="px-2 py-0.5 rounded border font-semibold ${m.cls}">${lbl}: ${esc(m.short)}</span>`;
+                        }).join('')}
+                      </div>
+                      <div>点呼時指示: <strong>${esc(preRc?.instructions || midRc?.instructions || '未記録（点呼画面で登録）')}</strong></div>
+                      <button type="button" onclick="openRollCallModal('${selV.id}','pre')" class="no-print px-2 py-0.5 rounded border tint-primary font-semibold mt-1">点呼詳細を開く →</button>
+                    `}
+                  </div>
+                </div>
+
+                <!-- Audit / Revision History -->
+                <div class="pt-2 border-t border-[var(--border)] space-y-1.5">
+                  <div class="font-bold">発行・改訂・受領確認ログ（法定1年保管）</div>
+                  ${(!selIns.history || selIns.history.length === 0) ? `<div class="p-2.5 rounded border border-dashed border-[var(--border)] text-[var(--muted-foreground)]">まだ発行履歴はありません。</div>` : `
+                    <div class="space-y-1 max-h-[140px] overflow-y-auto thin-scroll">
+                      ${selIns.history.map(h => `
+                        <div class="px-2.5 py-1.5 rounded bg-[var(--content)] border border-[var(--border)] flex flex-wrap justify-between gap-2 tabular-nums">
+                          <span><strong class="font-mono">${esc(h.time)}</strong>　${esc(h.actor)}</span>
+                          <span class="text-[var(--muted-foreground)]">${esc(h.action)}</span>
+                        </div>
+                      `).join('')}
+                    </div>
+                  `}
+                </div>
+              </div>
+            `}
+          </section>
+        </div>
+      `;
+    }
+
+    function renderInstructionDraftSegmentsHtml() {
+      const segs = STATE.ui.instructionDraftSegments || [];
+      if (!segs.length) {
+        return `<div class="p-3 rounded border border-dashed border-[var(--border)] text-center text-[var(--muted-foreground)]">指定区間がありません。上のプリセットボタン、または「＋ 高速区間を追加」から追加してください。</div>`;
+      }
+      return segs.map((seg, i) => `
+        <div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold font-mono text-[var(--primary)]">区間 #${i + 1}</span>
+            <button type="button" onclick="removeExpresswayDraftSeg(${i})" class="px-2 py-0.5 rounded border tint-error font-semibold">削除</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <input type="text" value="${esc(seg.road || '')}" oninput="STATE.ui.instructionDraftSegments[${i}].road=this.value" placeholder="路線名（例：東北道）" class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--content)] font-semibold"/>
+            <input type="text" value="${esc(seg.entryIc || '')}" oninput="STATE.ui.instructionDraftSegments[${i}].entryIc=this.value" placeholder="乗車IC" class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/>
+            <input type="text" value="${esc(seg.exitIc || '')}" oninput="STATE.ui.instructionDraftSegments[${i}].exitIc=this.value" placeholder="降車IC" class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/>
+            <select onchange="STATE.ui.instructionDraftSegments[${i}].etcMode=this.value" class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--content)] font-medium">
+              ${['ETC必須', 'ETC/現金可', '無料/ETC'].map(m => `<option value="${m}" ${(seg.etcMode || 'ETC必須') === m ? 'selected' : ''}>${m}</option>`).join('')}
+            </select>
+          </div>
+          <input type="text" value="${esc(seg.note || '')}" oninput="STATE.ui.instructionDraftSegments[${i}].note=this.value" placeholder="運行条件・規制・メモ（例：降雪時はチェーン携行）" class="w-full px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/>
+        </div>
+      `).join('');
+    }
+
+    function addExpresswayPresetToDraft(presetIdx) {
+      const p = EXPRESSWAY_PRESETS[Number(presetIdx)];
+      if (!p) return;
+      STATE.ui.instructionDraftSegments = STATE.ui.instructionDraftSegments || [];
+      STATE.ui.instructionDraftSegments.push({ road: p.road, entryIc: p.entryIc, exitIc: p.exitIc, etcMode: p.etcMode, note: p.note });
+      const pol = document.getElementById('insPolicyInput');
+      if (pol && pol.value === 'local_only') pol.value = 'specified';
+      const host = document.getElementById('insDraftSegmentsHost');
+      if (host) host.innerHTML = renderInstructionDraftSegmentsHtml();
+    }
+
+    function addEmptyExpresswayDraftSeg() {
+      STATE.ui.instructionDraftSegments = STATE.ui.instructionDraftSegments || [];
+      STATE.ui.instructionDraftSegments.push({ road: '', entryIc: '', exitIc: '', etcMode: 'ETC必須', note: '' });
+      const host = document.getElementById('insDraftSegmentsHost');
+      if (host) host.innerHTML = renderInstructionDraftSegmentsHtml();
+    }
+
+    function removeExpresswayDraftSeg(idx) {
+      STATE.ui.instructionDraftSegments = (STATE.ui.instructionDraftSegments || []).filter((_, i) => i !== idx);
+      const host = document.getElementById('insDraftSegmentsHost');
+      if (host) host.innerHTML = renderInstructionDraftSegmentsHtml();
+    }
+
+    function openInstructionEditModal(tripId) {
+      const t = getTrip(tripId);
+      const v = t ? getVehicle(t.vehicleId) : null;
+      const dep = t ? getDepot(t.depotId) : null;
+      const ins = t ? getInstructionByTrip(tripId) : null;
+      if (!t || !v || !ins) return;
+      STATE.ui.instructionDraftSegments = JSON.parse(JSON.stringify(ins.expresswaySegments || []));
+      const regionPresets = EXPRESSWAY_PRESETS.map((p, idx) => ({ ...p, idx })).filter(p => !dep || p.region === dep.region);
+
+      openModal(`
+        <div class="p-4 border-b border-[var(--border)] flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold">高速道路ルート指定・運行指示編集</h3>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">${esc(t.id)} ／ ${esc(v.id)} ${esc(v.driverName)} ／ 現行 v${ins.version}</div>
+          </div>
+          <button onclick="closeModal()" class="p-1.5 rounded border border-[var(--border)] text-xs">✕</button>
+        </div>
+        <div class="p-4 space-y-3 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label class="space-y-1">
+              <span class="font-bold block">高速道路 利用方針</span>
+              <select id="insPolicyInput" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)] font-semibold">
+                <option value="specified" ${ins.expresswayPolicy==='specified'?'selected':''}>高速利用（指定区間）</option>
+                <option value="congestion_only" ${ins.expresswayPolicy==='congestion_only'?'selected':''}>渋滞・遅延時のみ利用可</option>
+                <option value="local_only" ${ins.expresswayPolicy==='local_only'?'selected':''}>一般道優先（高速原則不可）</option>
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold block">他エリアの高速プリセットから追加</span>
+              <select onchange="if(this.value!==''){addExpresswayPresetToDraft(this.value);this.value='';}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]">
+                <option value="">＋ プリセット区間を選択して追加...</option>
+                ${EXPRESSWAY_PRESETS.map((p, idx) => `<option value="${idx}">[${p.region}] ${p.road}（${p.entryIc}→${p.exitIc}）</option>`).join('')}
+              </select>
+            </label>
+          </div>
+
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-bold">指定高速道路区間（複数区間OK）</span>
+              <button type="button" onclick="addEmptyExpresswayDraftSeg()" class="px-2.5 py-1 rounded border tint-primary font-semibold">＋ 高速区間を追加</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[var(--muted-foreground)]">${esc(dep ? dep.region : '')}プリセット:</span>
+              ${regionPresets.map(p => `<button type="button" onclick="addExpresswayPresetToDraft(${p.idx})" class="px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] font-medium">＋ ${esc(p.road)}（${esc(p.entryIc)}→${esc(p.exitIc)}）</button>`).join('')}
+            </div>
+            <div id="insDraftSegmentsHost" class="space-y-2">${renderInstructionDraftSegmentsHtml()}</div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label class="space-y-1">
+              <span class="font-bold block">高速利用特記・迂回条件</span>
+              <input id="insExpNoteInput" type="text" value="${esc(ins.expresswayNote || '')}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/>
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold block">休憩指定（時間・SA/PA）</span>
+              <input id="insRestPlanInput" type="text" value="${esc(ins.restPlan || '')}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/>
+            </label>
+          </div>
+          <label class="space-y-1 block">
+            <span class="font-bold block">安全・業務指示事項</span>
+            <input id="insSafetyNoteInput" type="text" value="${esc(ins.safetyNote || '')}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/>
+          </label>
+          <label class="space-y-1 block">
+            <span class="font-bold block">緊急連絡先</span>
+            <input id="insEmergencyInput" type="text" value="${esc(ins.emergencyContact || '')}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/>
+          </label>
+
+          <div class="pt-2 border-t border-[var(--border)] flex flex-wrap justify-end gap-2">
+            <button type="button" onclick="closeModal()" class="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--content)] font-semibold">キャンセル</button>
+            <button type="button" onclick="saveInstructionEdits('${t.id}', false)" class="px-3.5 py-2 rounded-lg border tint-primary font-bold hover:opacity-85">保存のみ</button>
+            <button type="button" onclick="saveInstructionEdits('${t.id}', true)" class="px-4 py-2 rounded-lg font-bold hover:opacity-90" style="background:var(--primary); color:var(--primary-foreground);">
+              保存して${ins.status === 'draft' ? '発行 (v1)' : `改訂版 (v${ins.version + 1}) でPWA通知`}
+            </button>
+          </div>
+        </div>
+      `, 'max-w-3xl');
+    }
+
+    function saveInstructionEdits(tripId, shouldIssue) {
+      const ins = getInstructionByTrip(tripId);
+      const t = getTrip(tripId);
+      const v = t ? getVehicle(t.vehicleId) : null;
+      if (!ins || !t) return;
+      const policy = document.getElementById('insPolicyInput')?.value || 'specified';
+      const cleanedSegs = (STATE.ui.instructionDraftSegments || [])
+        .map(s => ({
+          road: String(s.road || '').trim(),
+          entryIc: String(s.entryIc || '').trim(),
+          exitIc: String(s.exitIc || '').trim(),
+          etcMode: String(s.etcMode || 'ETC必須').trim(),
+          note: String(s.note || '').trim()
+        }))
+        .filter(s => s.road || s.entryIc || s.exitIc);
+
+      ins.expresswayPolicy = policy;
+      ins.expresswaySegments = policy === 'local_only' ? [] : cleanedSegs;
+      ins.expresswayNote = (document.getElementById('insExpNoteInput')?.value || '').trim();
+      ins.restPlan = (document.getElementById('insRestPlanInput')?.value || '').trim();
+      ins.safetyNote = (document.getElementById('insSafetyNoteInput')?.value || '').trim();
+      ins.emergencyContact = (document.getElementById('insEmergencyInput')?.value || '').trim();
+
+      const nowFull = formatNowTime();
+      const mgr = (STATE.ui.rollCallManagerName || ROLLCALL_MANAGERS[t.depotId] || ROLLCALL_MANAGER_LIST[0]).split('（')[0];
+      const segDesc = policy === 'local_only'
+        ? '一般道優先に変更'
+        : cleanedSegs.length ? cleanedSegs.map(s => `${s.road}(${s.entryIc}→${s.exitIc})`).join(' / ') : '高速区間クリア';
+
+      ins.history = ins.history || [];
+      if (shouldIssue) {
+        if (ins.status === 'draft') {
+          ins.status = 'issued';
+          ins.issuedBy = mgr;
+          ins.issuedAt = nowFull;
+          ins.history.unshift({ time: nowFull, actor: mgr, action: `v${ins.version} 発行（高速指定: ${segDesc}）` });
+          STATE.ui.sseLogs.unshift({ time: nowFull.slice(0, 5), text: `【運行指示書発行】${t.vehicleId} v${ins.version}（${segDesc}）`, unread: true });
+          showToast(`運行指示書 v${ins.version} を発行しPWAへ通知しました`, 'success');
+        } else {
+          ins.version = (ins.version || 1) + 1;
+          ins.status = 'revised';
+          ins.issuedBy = mgr;
+          ins.issuedAt = nowFull;
+          ins.confirmedAt = '';
+          ins.confirmedBy = '';
+          ins.changeDiffs = ins.changeDiffs || [];
+          ins.changeDiffs.unshift({ version: ins.version, time: nowFull.slice(0, 5), kind: 'route', summary: `高速ルート・指示更新：${segDesc}` });
+          ins.history.unshift({ time: nowFull, actor: mgr, action: `v${ins.version} 改訂発行（${segDesc}）` });
+          STATE.ui.sseLogs.unshift({ time: nowFull.slice(0, 5), text: `【運行指示書 v${ins.version} 改訂】${t.vehicleId}${v ? `(${v.driverName})` : ''}：高速ルート更新`, unread: true });
+          showToast(`運行指示書を v${ins.version} へ改訂発行しPWAへ再通知しました`, 'success');
+        }
+      } else {
+        ins.history.unshift({ time: nowFull, actor: mgr, action: `下書き保存（高速指定: ${segDesc}）` });
+        showToast('高速道路ルート・指示内容を保存しました', 'info');
+      }
+      STATE.ui.selectedInstructionTripId = tripId;
+      closeModal();
+      renderAll();
+    }
+
+    function issueDispatchInstruction(tripId) {
+      const ins = getInstructionByTrip(tripId);
+      const t = getTrip(tripId);
+      if (!ins || !t) return;
+      const nowFull = formatNowTime();
+      const mgr = (STATE.ui.rollCallManagerName || ROLLCALL_MANAGERS[t.depotId] || ROLLCALL_MANAGER_LIST[0]).split('（')[0];
+      if (ins.status === 'draft') {
+        ins.status = 'issued';
+        ins.issuedAt = nowFull;
+        ins.issuedBy = mgr;
+      }
+      ins.history = ins.history || [];
+      ins.history.unshift({ time: nowFull, actor: mgr, action: `v${ins.version} を発行・ドライバーPWAへ通知送信` });
+      STATE.ui.sseLogs.unshift({ time: nowFull.slice(0, 5), text: `【運行指示書通知】${t.vehicleId} v${ins.version} を確認してください`, unread: true });
+      showToast(`${t.vehicleId} 運行指示書 v${ins.version} をPWAへ通知しました`, 'success');
+      renderAll();
+    }
+
+    function issueAllDraftInstructions() {
+      const nowFull = formatNowTime();
+      let count = 0;
+      STATE.trips.filter(t => t.stops.length > 0 && matchesDepot(t.depotId)).forEach(t => {
+        const ins = getInstructionByTrip(t.id);
+        if (ins && ins.status === 'draft') {
+          const mgr = (STATE.ui.rollCallManagerName || ROLLCALL_MANAGERS[t.depotId] || ROLLCALL_MANAGER_LIST[0]).split('（')[0];
+          ins.status = 'issued';
+          ins.issuedAt = nowFull;
+          ins.issuedBy = mgr;
+          ins.history = ins.history || [];
+          ins.history.unshift({ time: nowFull, actor: mgr, action: `v${ins.version} 一括発行` });
+          count++;
+        }
+      });
+      if (count > 0) {
+        showToast(`未発行の運行指示書 ${count}便 を一括発行しました`, 'success');
+      } else {
+        showToast('一括発行対象の稼働中・未発行便はありません', 'info');
+      }
+      renderAll();
+    }
+
+    function printDispatchInstruction(tripId) {
+      STATE.ui.selectedInstructionTripId = tripId;
+      renderAll();
+      showToast('A4印刷ダイアログを開きます（ブラウザのPDF保存も可）', 'info');
+      setTimeout(() => { try { window.print(); } catch (_) {} }, 120);
+    }
+
+    function openDriverInstructionModal(tripId) {
+      const t = getTrip(tripId);
+      const v = t ? getVehicle(t.vehicleId) : null;
+      const ins = t ? getInstructionByTrip(tripId) : null;
+      if (!t || !v || !ins) return;
+      const stMeta = INSTRUCTION_STATUS_META[ins.status] || INSTRUCTION_STATUS_META.draft;
+      const epMeta = EXPRESSWAY_POLICY_META[ins.expresswayPolicy || 'specified'];
+      const isPartner = v.ownership === 'partner';
+      const preRc = !isPartner ? getRollCallRecord(v.id, 'pre') : null;
+
+      openModal(`
+        <div class="p-4 border-b border-[var(--border)] flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold flex flex-wrap items-center gap-2">
+              <span>📄 運行指示書 v${ins.version}</span>
+              <span class="px-2 py-0.5 rounded-full border text-xs font-semibold ${stMeta.cls}">${esc(stMeta.short)}</span>
+            </h3>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">${esc(formatDateJa(STATE.ui.activeDate))} ／ ${esc(v.id)} ${esc(v.driverName)}</div>
+          </div>
+          <button onclick="closeModal()" class="p-1.5 rounded border border-[var(--border)] text-xs">✕</button>
+        </div>
+        <div class="p-4 space-y-3 text-xs">
+          ${ins.changeDiffs && ins.changeDiffs.length > 0 ? `
+            <div class="rounded-lg border tint-error p-3 space-y-1">
+              <div class="font-bold">⚠ 最新改訂内容（必ず確認）</div>
+              <div>${esc(ins.changeDiffs[0].summary)}</div>
+            </div>
+          ` : ''}
+
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-3 space-y-1.5">
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <span class="font-bold">🛣️ 指定高速道路ルート</span>
+              <span class="px-1.5 py-0.5 rounded border font-semibold ${epMeta.cls}">${esc(epMeta.label)}</span>
+            </div>
+            ${ins.expresswayPolicy === 'local_only' ? `<div>一般道優先（高速道路原則不可）</div>` : (ins.expresswaySegments || []).length === 0 ? `<div class="text-[var(--muted-foreground)]">高速区間指定なし</div>` : (ins.expresswaySegments || []).map((s, i) => `
+              <div class="p-2 rounded bg-[var(--card)] border border-[var(--border)]">
+                <div class="font-bold">#${i + 1} ${esc(s.road)}：<span class="text-[var(--primary)]">${esc(s.entryIc)} → ${esc(s.exitIc)}</span></div>
+                <div class="text-[var(--muted-foreground)]">${esc(s.etcMode)} ／ ${esc(s.note || '特記なし')}</div>
+              </div>
+            `).join('')}
+            ${ins.expresswayNote ? `<div class="text-[var(--foreground)]">特記: ${esc(ins.expresswayNote)}</div>` : ''}
+          </div>
+
+          <div class="rounded-lg border border-[var(--border)] p-3 space-y-1.5">
+            <div class="font-bold">立寄先（${t.stops.length}件）</div>
+            ${t.stops.length === 0 ? `<div class="text-[var(--muted-foreground)]">割当ストップなし</div>` : t.stops.map((st, idx) => {
+              const o = getOrder(st.orderId);
+              if (!o) return '';
+              return `<div class="p-2 rounded bg-[var(--content)] border border-[var(--border)] space-y-0.5">
+                <div class="font-bold">#${idx + 1} ${esc(o.store)} <span class="font-normal text-[var(--muted-foreground)]">枠 ${esc(o.twStart)}–${esc(o.twEnd)}</span></div>
+                <div class="text-[var(--muted-foreground)]">${esc(o.address)} ／ ${TEMP_META[o.temp].label}・${o.cages}籠${o.needPG ? '・PG必須' : ''}</div>
+                <div style="color:var(--warning);" class="font-medium">注意: ${esc(getStoreSiteNote(o))}</div>
+              </div>`;
+            }).join('')}
+          </div>
+
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-3 space-y-1">
+            <div><strong>休憩指定:</strong> ${esc(ins.restPlan)}</div>
+            <div><strong>安全・点呼指示:</strong> ${esc(preRc?.instructions || ins.safetyNote)}</div>
+            <div><strong>緊急連絡先:</strong> ${esc(ins.emergencyContact)}</div>
+          </div>
+
+          <div class="pt-2 border-t border-[var(--border)] flex flex-col gap-2">
+            <button type="button" onclick="confirmInstructionFromPwa('${t.id}')" class="w-full py-2.5 rounded-lg font-bold hover:opacity-90" style="background:var(--success); color:var(--primary-foreground);">
+              内容を確認しました（v${ins.version} 受領記録${STATE.ui.isOnline ? '' : '・オフライン保存'}）
+            </button>
+            <button type="button" onclick="closeModal()" class="w-full py-2 rounded-lg border border-[var(--border)] bg-[var(--content)] font-semibold text-[var(--muted-foreground)]">閉じる</button>
+          </div>
+        </div>
+      `, 'max-w-lg');
+    }
+
+    function confirmInstructionFromPwa(tripId) {
+      const ins = getInstructionByTrip(tripId);
+      const t = getTrip(tripId);
+      const v = t ? getVehicle(t.vehicleId) : null;
+      if (!ins || !t) return;
+      const nowFull = formatNowTime();
+      ins.status = 'confirmed';
+      ins.confirmedAt = nowFull;
+      ins.confirmedBy = v ? v.driverName : 'ドライバー';
+      ins.confirmedSynced = STATE.ui.isOnline;
+      ins.history = ins.history || [];
+      ins.history.unshift({
+        time: nowFull,
+        actor: ins.confirmedBy,
+        action: `v${ins.version} をドライバーPWAで受領確認${STATE.ui.isOnline ? '' : '（オフライン保存）'}`
+      });
+      enqueueOrSync({
+        type: 'instruction',
+        label: `${t.vehicleId} 運行指示書 v${ins.version} 受領確認`
+      });
+      closeModal();
+      renderAll();
+    }
+
     /* =====================================================================
      * SCREEN 3: ドライバーPWA (Offline Queue + Barcode Inspection + POD)
      * ===================================================================== */
@@ -6927,6 +7990,7 @@
         });
         (STATE.incidentReports || []).forEach(rep => { rep.synced = true; });
         (STATE.rollCalls || []).forEach(rc => { rc.synced = true; });
+        (STATE.instructions || []).forEach(ins => { ins.confirmedSynced = true; });
         if (STATE.ui.offlineQueue.length > 0) {
           const count = STATE.ui.offlineQueue.length;
           STATE.ui.offlineQueue = [];
@@ -7328,6 +8392,28 @@
                     <span class="text-[var(--muted-foreground)]">連運</span><strong style="color:${v.continuousDriveHours>=3.5?'var(--warning)':'var(--foreground)'}">${v.continuousDriveHours.toFixed(1)} / 4h</strong>
                   </div>
                 </div>
+                ${(() => {
+                  const pwaIns = getInstructionByTrip(trip.id);
+                  const piMeta = INSTRUCTION_STATUS_META[pwaIns?.status || 'draft'];
+                  const epMeta = EXPRESSWAY_POLICY_META[pwaIns?.expresswayPolicy || 'specified'];
+                  const firstSeg = pwaIns?.expresswaySegments?.[0];
+                  const segTxt = pwaIns?.expresswayPolicy === 'local_only'
+                    ? '一般道優先'
+                    : firstSeg ? `${firstSeg.road} ${firstSeg.entryIc}→${firstSeg.exitIc}${pwaIns.expresswaySegments.length > 1 ? ` 他${pwaIns.expresswaySegments.length - 1}区間` : ''}` : epMeta.short;
+                  return `
+                    <div class="rounded-lg border p-2.5 text-xs space-y-1.5 ${pwaIns?.status === 'revised' ? 'tint-error' : pwaIns?.status === 'issued' ? 'tint-warning' : 'border-[var(--border)] bg-[var(--content)]'}">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-bold text-[var(--foreground)] flex items-center gap-1.5 min-w-0 truncate">
+                          <span>📄 運行指示書 v${pwaIns?.version || 1}</span>
+                          <span class="px-1.5 py-0.5 rounded border font-semibold ${piMeta.cls}">${esc(piMeta.short)}</span>
+                          ${pwaIns && !pwaIns.confirmedSynced ? `<span class="px-1.5 py-0.5 rounded border tint-warning font-semibold">未同期</span>` : ''}
+                        </span>
+                        <button type="button" onclick="openDriverInstructionModal('${trip.id}')" class="px-2 py-1 rounded border bg-[var(--card)] border-[var(--border)] text-[var(--primary)] font-bold shrink-0 hover:border-[var(--primary)]">指示書を見る</button>
+                      </div>
+                      <div class="text-[var(--muted-foreground)] truncate">🛣️ ${esc(segTxt)}</div>
+                    </div>
+                  `;
+                })()}
                 ${restLogs.length > 0 ? `
                   <div class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] text-xs flex flex-wrap items-center justify-between gap-1.5 tabular-nums">
                     <span class="text-[var(--muted-foreground)] font-medium">休憩打刻:</span>
@@ -8697,8 +9783,9 @@ csv_demo_261227_01,ORD-201,DEP-01,WMS連携テスト荷主,品川ベイテスト
           break;
         case 'drivers':     mc.innerHTML = renderDriversScreen(); break;
         case 'fleet':       mc.innerHTML = renderFleetMap(); break;
-        case 'rollcall':    mc.innerHTML = renderRollCallScreen(); break;
-        case 'driver':      mc.innerHTML = renderDriverPwa(); attachSignaturePad(); break;
+        case 'rollcall':     mc.innerHTML = renderRollCallScreen(); break;
+        case 'instructions': mc.innerHTML = renderInstructionsScreen(); break;
+        case 'driver':       mc.innerHTML = renderDriverPwa(); attachSignaturePad(); break;
         case 'partner':     mc.innerHTML = renderPartnerPortal(); break;
         case 'pnl':         mc.innerHTML = renderPnLAnalytics(); break;
         case 'integration': mc.innerHTML = renderIntegrationHub(); break;
@@ -8725,6 +9812,7 @@ csv_demo_261227_01,ORD-201,DEP-01,WMS連携テスト荷主,品川ベイテスト
       else if (el.id === 'orderSearchInput') updateOrderSearch(el.value, el.selectionStart);
       else if (el.id === 'driverSearchInput') updateDriverSearch(el.value, el.selectionStart);
       else if (el.id === 'rollCallSearchInput') updateRollCallSearch(el.value, el.selectionStart);
+      else if (el.id === 'instructionSearchInput') updateInstructionSearch(el.value, el.selectionStart);
     });
 
     renderAll();
