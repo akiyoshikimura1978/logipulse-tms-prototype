@@ -35,7 +35,7 @@
       --chart-6: #9333ea;
     }
   </style>
-  <style>
+    <style>
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -181,7 +181,6 @@
             <span>配車・業務画面へ戻る</span>
             <span>↗</span>
           </a>
-          <a href="index.html" target="_blank" rel="noopener noreferrer" title="Google Drive版を開く" class="py-1.5 px-2 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition text-xs font-medium whitespace-nowrap shrink-0">Drive</a>
         </div>
         <button onclick="openAuditLogModal()" class="w-full py-1.5 px-2.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] transition text-xs font-medium flex items-center justify-between gap-1.5">
           <span class="flex items-center gap-1.5">
@@ -275,7 +274,7 @@
      * ===================================================================== */
 
     const PEER_LOCAL_HREF = './index.html';
-    const PEER_DRIVE_URL = 'index.html';
+    const PEER_DRIVE_URL = './index.html';
     function getPeerLinkConfig() {
       const host = (typeof location !== 'undefined' && location.hostname) ? location.hostname : '';
       const proto = (typeof location !== 'undefined' && location.protocol) ? location.protocol : '';

@@ -35,7 +35,7 @@
       --chart-6: #9333ea;
     }
   </style>
-  <style>
+    <style>
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -225,7 +225,6 @@
             <span>マスタ管理画面を開く</span>
             <span>↗</span>
           </a>
-          <a href="master.html" target="_blank" rel="noopener noreferrer" title="Google Drive版を開く" class="py-1.5 px-2 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition text-xs font-medium whitespace-nowrap shrink-0">Drive</a>
         </div>
         <button onclick="resetDemoState()" class="w-full py-1.5 px-2.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition text-xs font-medium flex items-center justify-center gap-1.5">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
@@ -1998,7 +1997,7 @@
     }
 
     const PEER_LOCAL_HREF = './master.html';
-    const PEER_DRIVE_URL = 'master.html';
+    const PEER_DRIVE_URL = './master.html';
     function getPeerLinkConfig() {
       const host = (typeof location !== 'undefined' && location.hostname) ? location.hostname : '';
       const proto = (typeof location !== 'undefined' && location.protocol) ? location.protocol : '';
