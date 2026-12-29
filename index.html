@@ -35,7 +35,7 @@
       --chart-6: #9333ea;
     }
   </style>
-    <style>
+      <style>
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -217,7 +217,7 @@
             <span class="px-1.5 py-0.5 rounded tint-primary border font-semibold">MVP v0</span>
           </div>
           <p class="mt-1 text-[var(--muted-foreground)] leading-relaxed">
-            全10画面が同一データで連動します。ジオフェンス・IoT温度監視・車載テレマティクスはMVP対象外です。
+            全11画面が同一データで連動します（法定点呼・アルコール管理を含む）。ジオフェンス・IoT温度監視・車載テレマティクスはMVP対象外です。
           </p>
         </div>
         <div class="flex items-center gap-1.5">
@@ -276,6 +276,7 @@
               <span class="hidden xl:inline">ロール切替:</span>
               <select id="roleSwitcher" onchange="switchRolePreview(this.value)" class="text-xs font-semibold rounded-md px-2 py-1.5 border tint-primary focus:outline-none">
                 <option value="admin">管理者・配車担当</option>
+                <option value="manager">運行管理者（点呼執行）</option>
                 <option value="driver">ドライバーPWA</option>
                 <option value="partner">協力会社ポータル</option>
                 <option value="public">公開トラッキング</option>
@@ -479,6 +480,210 @@
       const kind = getDateKind(iso);
       if (kind === 'today') return '本日';
       return `${formatShortDateJa(iso)} ${kind === 'past' ? '実績' : '予定'}`;
+    }
+
+
+    /* ---------- 法定点呼・アルコール管理（パターンA：TMS一体型） ---------- */
+    const ROLLCALL_MANAGERS = {
+      'DEP-01': '木村 運行管理者（運行管理者）',
+      'DEP-02': '中川 運行管理者（運行管理者）',
+      'DEP-03': '石井 補助者（運行管理補助者）',
+      'DEP-04': '高橋 仙台所長（運行管理者）',
+      'DEP-05': '遠藤 運行管理者（運行管理者）',
+      'DEP-06': '加藤 名古屋所長（運行管理者）',
+      'DEP-07': '鈴木 補助者（運行管理補助者）'
+    };
+    const ROLLCALL_MANAGER_LIST = Object.values(ROLLCALL_MANAGERS);
+    const ROLLCALL_TYPE_META = {
+      pre:  { label: '乗務前点呼', short: '乗務前' },
+      mid:  { label: '中間点呼',   short: '中間' },
+      post: { label: '乗務後点呼', short: '乗務後' }
+    };
+    const ROLLCALL_STATUS_META = {
+      approved:       { label: '点呼済（運行可）',         short: '点呼済',   cls: 'tint-success' },
+      submitted:      { label: '承認待ち（PWA申告済）',   short: '承認待',   cls: 'tint-warning' },
+      pending_driver: { label: '未点呼',                   short: '未点呼',   cls: 'tint-muted' },
+      blocked:        { label: '異常・運行停止',           short: '運行停止', cls: 'tint-error' },
+      partner:        { label: '対象外（協力会社実施）',   short: '傭車対象外', cls: 'tint-muted' }
+    };
+    const ROLLCALL_HEALTH_LABELS = { ok: '良好', caution: 'やや疲労・経過観察', ng: '体調不良（乗務不可）' };
+    const ROLLCALL_INSP_LABELS = { ok: '異常なし', caution: '軽微な要確認', ng: '異常あり（運行停止）' };
+
+    function buildRollCallsForDate(dateIso, vehicles, trips) {
+      const delta = diffDaysFromToday(dateIso);
+      const list = [];
+      const yymmdd = dateIso.replace(/-/g, '').slice(2);
+      const tripByVeh = {};
+      (trips || []).forEach(t => { tripByVeh[t.vehicleId] = t; });
+
+      (vehicles || []).filter(v => v.ownership === 'own').forEach((v, idx) => {
+        const t = tripByVeh[v.id] || null;
+        const mgr = ROLLCALL_MANAGERS[v.depotId] || ROLLCALL_MANAGER_LIST[0];
+        const hasStops = t && t.stops && t.stops.length > 0;
+        const startHHMM = (v.shiftWindow || '06:30–16:00').split('–')[0] || '06:30';
+        const subTime = fromMin(Math.max(300, toMin(startHHMM) - 18));
+        const appTime = fromMin(Math.max(305, toMin(startHHMM) - 10));
+        const methods = ['対面', '対面', 'IT点呼', '遠隔点呼'];
+        const method = methods[idx % methods.length];
+
+        if (delta === 0) {
+          if (hasStops) {
+            list.push({
+              id: `RC-${yymmdd}-${v.id}-PRE`, dateIso, vehicleId: v.id, tripId: t ? t.id : null,
+              depotId: v.depotId, driverName: v.driverName, type: 'pre', status: 'approved',
+              method, alcoholMgL: 0.00, alcoholDetected: false,
+              alcoholPhoto: `測定器_${subTime.replace(':', '')}.jpg (42KB)`,
+              healthStatus: 'ok', healthNote: '良好（睡眠7h）',
+              dailyInspectionStatus: 'ok', dailyInspectionNote: '灯火・タイヤ・冷凍機異常なし',
+              licenseCarried: true,
+              instructions: v.depotId === 'DEP-04' || v.depotId === 'DEP-05'
+                ? '降雪・路面凍結に注意し車間距離を確保'
+                : '速度順守・荷待ち30分超は即連絡',
+              postVehicleOk: true, postHandoverNote: '',
+              submittedAt: `${subTime}:12`, approvedAt: `${appTime}:40`,
+              managerName: mgr, synced: true,
+              auditLog: [
+                { time: `${appTime}:40`, actor: mgr, action: `${method}で乗務前点呼を承認（運行可）` },
+                { time: `${subTime}:12`, actor: v.driverName, action: 'ドライバーPWAから自己申告・測定器写真を送信' }
+              ]
+            });
+            if (v.id === 'TRK-119') {
+              list.push({
+                id: `RC-${yymmdd}-TRK-119-MID`, dateIso, vehicleId: v.id, tripId: t ? t.id : null,
+                depotId: v.depotId, driverName: v.driverName, type: 'mid', status: 'approved',
+                method: '電話', alcoholMgL: 0.00, alcoholDetected: false,
+                alcoholPhoto: '測定器_0910.jpg (39KB)',
+                healthStatus: 'ok', healthNote: '疲労感なし・安全走行継続',
+                dailyInspectionStatus: 'ok', dailyInspectionNote: 'チェーン携帯・灯火確認済',
+                licenseCarried: true,
+                instructions: '笹谷トンネル降雪規制につき徐行・休憩確保',
+                postVehicleOk: true, postHandoverNote: '',
+                submittedAt: '09:10:05', approvedAt: '09:14:22',
+                managerName: mgr, synced: true,
+                auditLog: [
+                  { time: '09:14:22', actor: mgr, action: '電話にて中間点呼を実施・承認' },
+                  { time: '09:10:05', actor: v.driverName, action: '休憩時にアルコール0.00・健康状態を申告' }
+                ]
+              });
+            }
+            if (v.id === 'TRK-127') {
+              list.push({
+                id: `RC-${yymmdd}-TRK-127-MID`, dateIso, vehicleId: v.id, tripId: t ? t.id : null,
+                depotId: v.depotId, driverName: v.driverName, type: 'mid', status: 'submitted',
+                method: 'IT点呼', alcoholMgL: 0.00, alcoholDetected: false,
+                alcoholPhoto: '測定器_0924.jpg (44KB)',
+                healthStatus: 'ok', healthNote: '良好（渋滞区間でこまめに休憩予定）',
+                dailyInspectionStatus: 'ok', dailyInspectionNote: '車体・冷蔵室温度異常なし',
+                licenseCarried: true,
+                instructions: '',
+                postVehicleOk: true, postHandoverNote: '',
+                submittedAt: '09:24:18', approvedAt: '',
+                managerName: '', synced: true,
+                auditLog: [
+                  { time: '09:24:18', actor: v.driverName, action: 'IT点呼で中間申告を送信（承認待ち）' }
+                ]
+              });
+            }
+          } else if (['TRK-105', 'TRK-120', 'TRK-126'].includes(v.id)) {
+            list.push({
+              id: `RC-${yymmdd}-${v.id}-PRE`, dateIso, vehicleId: v.id, tripId: t ? t.id : null,
+              depotId: v.depotId, driverName: v.driverName, type: 'pre', status: 'submitted',
+              method: 'IT点呼', alcoholMgL: 0.00, alcoholDetected: false,
+              alcoholPhoto: `測定器_${subTime.replace(':', '')}.jpg (41KB)`,
+              healthStatus: 'ok', healthNote: '良好（睡眠7.5h・発熱なし）',
+              dailyInspectionStatus: 'ok', dailyInspectionNote: '始業前点検異常なし',
+              licenseCarried: true, instructions: '',
+              postVehicleOk: true, postHandoverNote: '',
+              submittedAt: `${subTime}:08`, approvedAt: '',
+              managerName: '', synced: true,
+              auditLog: [
+                { time: `${subTime}:08`, actor: v.driverName, action: 'ドライバーPWAから乗務前点呼を申告（承認待ち）' }
+              ]
+            });
+          } else if (v.id === 'TRK-128') {
+            list.push({
+              id: `RC-${yymmdd}-${v.id}-PRE`, dateIso, vehicleId: v.id, tripId: t ? t.id : null,
+              depotId: v.depotId, driverName: v.driverName, type: 'pre', status: 'blocked',
+              method: '対面', alcoholMgL: 0.00, alcoholDetected: false,
+              alcoholPhoto: '測定器_0812.jpg (45KB)',
+              healthStatus: 'ok', healthNote: '良好',
+              dailyInspectionStatus: 'ng', dailyInspectionNote: '左ヘッドライト球切れ・車検前整備要',
+              licenseCarried: true,
+              instructions: '整備完了まで出庫不可（代車手配を確認）',
+              postVehicleOk: false, postHandoverNote: '',
+              submittedAt: '08:12:30', approvedAt: '08:15:02',
+              managerName: mgr, synced: true,
+              auditLog: [
+                { time: '08:15:02', actor: mgr, action: '日常点検NGのため「運行停止」判定で記録' },
+                { time: '08:12:30', actor: v.driverName, action: '始業前点検で左ヘッドライト球切れを報告' }
+              ]
+            });
+          } else {
+            list.push({
+              id: `RC-${yymmdd}-${v.id}-PRE`, dateIso, vehicleId: v.id, tripId: t ? t.id : null,
+              depotId: v.depotId, driverName: v.driverName, type: 'pre', status: 'pending_driver',
+              method: '対面', alcoholMgL: 0.00, alcoholDetected: false,
+              alcoholPhoto: '', healthStatus: 'ok', healthNote: '',
+              dailyInspectionStatus: 'ok', dailyInspectionNote: '',
+              licenseCarried: true, instructions: '',
+              postVehicleOk: true, postHandoverNote: '',
+              submittedAt: '', approvedAt: '', managerName: '', synced: true,
+              auditLog: []
+            });
+          }
+        } else if (delta < 0) {
+          if (!hasStops) return;
+          const endHHMM = (v.shiftWindow || '06:30–16:00').split('–')[1] || '16:00';
+          const postSub = fromMin(Math.min(1380, toMin(endHHMM) + 8));
+          const postApp = fromMin(Math.min(1390, toMin(endHHMM) + 14));
+          list.push({
+            id: `RC-${yymmdd}-${v.id}-PRE`, dateIso, vehicleId: v.id, tripId: t ? t.id : null,
+            depotId: v.depotId, driverName: v.driverName, type: 'pre', status: 'approved',
+            method, alcoholMgL: 0.00, alcoholDetected: false,
+            alcoholPhoto: `測定器_${subTime.replace(':', '')}.jpg (40KB)`,
+            healthStatus: 'ok', healthNote: '良好',
+            dailyInspectionStatus: 'ok', dailyInspectionNote: '異常なし',
+            licenseCarried: true, instructions: '安全運転・時間枠順守',
+            postVehicleOk: true, postHandoverNote: '',
+            submittedAt: `${subTime}:00`, approvedAt: `${appTime}:00`,
+            managerName: mgr, synced: true,
+            auditLog: [
+              { time: `${appTime}:00`, actor: mgr, action: `${method}で乗務前点呼を承認（確定保管）` },
+              { time: `${subTime}:00`, actor: v.driverName, action: '乗務前申告・測定値0.00を送信' }
+            ]
+          });
+          list.push({
+            id: `RC-${yymmdd}-${v.id}-POST`, dateIso, vehicleId: v.id, tripId: t ? t.id : null,
+            depotId: v.depotId, driverName: v.driverName, type: 'post', status: 'approved',
+            method: '対面', alcoholMgL: 0.00, alcoholDetected: false,
+            alcoholPhoto: `帰庫測定_${postSub.replace(':', '')}.jpg (38KB)`,
+            healthStatus: 'ok', healthNote: '問題なし',
+            dailyInspectionStatus: 'ok', dailyInspectionNote: '異常なし',
+            licenseCarried: true, instructions: '帰庫点呼確認済（法定1年保管）',
+            postVehicleOk: true, postHandoverNote: '道路状況・納品先とも特記事項なし',
+            submittedAt: `${postSub}:00`, approvedAt: `${postApp}:00`,
+            managerName: mgr, synced: true,
+            auditLog: [
+              { time: `${postApp}:00`, actor: mgr, action: '対面で乗務後点呼を承認（法定点呼簿確定）' },
+              { time: `${postSub}:00`, actor: v.driverName, action: '帰庫後アルコール0.00・車両異常なしを申告' }
+            ]
+          });
+        } else {
+          if (!hasStops) return;
+          list.push({
+            id: `RC-${yymmdd}-${v.id}-PRE`, dateIso, vehicleId: v.id, tripId: t ? t.id : null,
+            depotId: v.depotId, driverName: v.driverName, type: 'pre', status: 'pending_driver',
+            method: '対面', alcoholMgL: 0.00, alcoholDetected: false,
+            alcoholPhoto: '', healthStatus: 'ok', healthNote: '',
+            dailyInspectionStatus: 'ok', dailyInspectionNote: '',
+            licenseCarried: true, instructions: '',
+            postVehicleOk: true, postHandoverNote: '',
+            submittedAt: '', approvedAt: '', managerName: '', synced: true,
+            auditLog: []
+          });
+        }
+      });
+      return list;
     }
 
     function createInitialState() {
@@ -858,6 +1063,9 @@
         { id: 'INC-008', time: '09:29:03', vehicleId: 'TRK-127', driverName: '望月 健二', orderId: 'ORD-069', store: '焼津さかなセンター店', category: '渋滞遅延', delayMin: 18, message: '東名高速 日本坂トンネル付近 事故渋滞', synced: true }
       ];
 
+
+      const rollCalls = buildRollCallsForDate(BASE_TODAY_ISO, vehicles, trips);
+
       return {
         depots: DEPOTS,
         partners,
@@ -868,6 +1076,7 @@
         integrationLogs,
         apiKeys,
         incidentReports,
+        rollCalls,
         ui: {
           currentScreen: 'timeline',
           depotFilter: 'ALL',
@@ -931,7 +1140,21 @@
           dragOrderId: null,
           activeDate: BASE_TODAY_ISO,
           calendarTab: 'past',
-          pnlPeriod: 'day'
+          pnlPeriod: 'day',
+          rollCallStageFilter: 'pre',
+          rollCallStatusFilter: 'all',
+          rollCallSearch: '',
+          rollCallManagerName: '木村 運行管理者（運行管理者）',
+          pwaRollCallType: 'pre',
+          pwaRollCallAlcohol: '0.00',
+          pwaRollCallPhotoAttached: true,
+          pwaRollCallHealth: 'ok',
+          pwaRollCallHealthNote: '良好（睡眠7h）',
+          pwaRollCallInspection: 'ok',
+          pwaRollCallInspectionNote: '',
+          pwaRollCallLicense: true,
+          pwaRollCallPostVehicleOk: true,
+          pwaRollCallPostNote: ''
         }
       };
     }
@@ -942,7 +1165,8 @@
       orders: STATE.orders,
       trips: STATE.trips,
       integrationLogs: STATE.integrationLogs,
-      incidentReports: STATE.incidentReports
+      incidentReports: STATE.incidentReports,
+      rollCalls: STATE.rollCalls
     }));
     let DAY_CACHE = {};
     let replayTimer = null;
@@ -1165,6 +1389,7 @@
         }));
       }
 
+      base.rollCalls = buildRollCallsForDate(dateIso, base.vehicles, base.trips);
       return base;
     }
 
@@ -1175,7 +1400,8 @@
           orders: STATE.orders,
           trips: STATE.trips,
           integrationLogs: STATE.integrationLogs,
-          incidentReports: STATE.incidentReports
+          incidentReports: STATE.incidentReports,
+          rollCalls: STATE.rollCalls
         };
       }
       if (!DAY_CACHE[dateIso]) {
@@ -1266,7 +1492,8 @@
         orders: STATE.orders,
         trips: STATE.trips,
         integrationLogs: STATE.integrationLogs,
-        incidentReports: STATE.incidentReports
+        incidentReports: STATE.incidentReports,
+        rollCalls: STATE.rollCalls
       };
 
       const next = DAY_CACHE[targetIso] || buildDaySnapshot(targetIso);
@@ -1276,6 +1503,7 @@
       STATE.trips = next.trips;
       STATE.integrationLogs = next.integrationLogs;
       STATE.incidentReports = next.incidentReports;
+      STATE.rollCalls = next.rollCalls || buildRollCallsForDate(targetIso, next.vehicles, next.trips);
       STATE.ui.activeDate = targetIso;
 
       if (replayTimer) {
@@ -1890,7 +2118,8 @@
       { id: 'orders',      group: '配車・オーダ管理', label: '全オーダ一覧',       sub: '未配車〜配車済〜納品完了の進捗サマリ・時間軸ミニバー付マッピング・関係図', icon: '<line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/>' },
       { id: 'drivers',     group: '配車・オーダ管理', label: '全ドライバー一覧',   sub: '自社・傭車ドライバー一覧・担当車両仕様・本日の稼働/積載・2024年問題ステータス', icon: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>' },
       { id: 'fleet',       group: '動態・現場・傭車', label: '動態管制マップ',     sub: 'リアルタイム位置・走行軌跡リプレイ・動的ETA・未納品ストップ他車両振替', icon: '<polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/>' },
-      { id: 'driver',      group: '動態・現場・傭車', label: 'ドライバーPWA',      sub: 'IndexedDBオフライン同期・個口QR/バーコード検品・電子受領(POD)サイン', icon: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>' },
+      { id: 'rollcall',    group: '動態・現場・傭車', label: '点呼・アルコール管理', sub: '法定点呼（乗務前・中間・乗務後）・アルコール検知・日常点検承認・法定点呼簿CSV出力', icon: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>' },
+      { id: 'driver',      group: '動態・現場・傭車', label: 'ドライバーPWA',      sub: '法定点呼申告・IndexedDBオフライン同期・個口QR/バーコード検品・電子受領(POD)サイン', icon: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>' },
       { id: 'partner',     group: '動態・現場・傭車', label: '協力会社ポータル',   sub: '傭車配車依頼の受託/辞退・車両/ドライバー割当・傭車支払明細', icon: '<path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/>' },
       { id: 'pnl',         group: '収支・連携・公開', label: '収支・予実分析',     sub: '荷主請求タリフ×傭車支払タリフ・便別粗利・定時率＆荷待ち時間KPI', icon: '<line x1="12" x2="12" y1="20" y2="10"/><line x1="18" x2="18" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="16"/>' },
       { id: 'integration', group: '収支・連携・公開', label: '外部連携ハブ',       sub: 'Canonical標準モデル・REST API/Webhook・標準CSV入出力・冪等性ログ', icon: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>' },
@@ -1924,6 +2153,8 @@
         STATE.ui.rolePreview = 'partner';
       } else if (screenId === 'tracking') {
         STATE.ui.rolePreview = 'public';
+      } else if (screenId === 'rollcall') {
+        STATE.ui.rolePreview = STATE.ui.rolePreview === 'manager' ? 'manager' : 'admin';
       } else {
         STATE.ui.rolePreview = 'admin';
       }
@@ -1944,16 +2175,18 @@
 
     function switchRolePreview(role) {
       STATE.ui.rolePreview = role;
-      if (role === 'driver') STATE.ui.currentScreen = 'driver';
+      if (role === 'manager') STATE.ui.currentScreen = 'rollcall';
+      else if (role === 'driver') STATE.ui.currentScreen = 'driver';
       else if (role === 'partner') STATE.ui.currentScreen = 'partner';
       else if (role === 'public') STATE.ui.currentScreen = 'tracking';
-      else if (['driver', 'partner', 'tracking'].includes(STATE.ui.currentScreen)) STATE.ui.currentScreen = 'timeline';
+      else if (['rollcall', 'driver', 'partner', 'tracking'].includes(STATE.ui.currentScreen)) STATE.ui.currentScreen = 'timeline';
       if (STATE.ui.currentScreen !== 'fleet' && replayTimer) {
         clearInterval(replayTimer);
         replayTimer = null;
         STATE.ui.isReplaying = false;
       }
-      showToast(`ロールプレビューを「${role === 'admin' ? '管理者・配車担当' : role === 'driver' ? 'ドライバーPWA' : role === 'partner' ? '協力会社ポータル' : '公開トラッキング'}」に切替えました`, 'info');
+      const roleLbl = role === 'admin' ? '管理者・配車担当' : role === 'manager' ? '運行管理者（点呼執行）' : role === 'driver' ? 'ドライバーPWA' : role === 'partner' ? '協力会社ポータル' : '公開トラッキング';
+      showToast(`ロールプレビューを「${roleLbl}」に切替えました`, 'info');
       renderAll();
     }
 
@@ -1984,6 +2217,18 @@
       if (screenId === 'fleet') {
         const a = getActiveAlerts().length;
         return a > 0 ? `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-error border">${a}</span>` : '';
+      }
+      if (screenId === 'rollcall') {
+        const ownVehs = STATE.vehicles.filter(v => v.ownership === 'own' && matchesDepot(v.depotId));
+        let blocked = 0, need = 0;
+        ownVehs.forEach(v => {
+          const st = getVehicleRollCallSummary(v).status;
+          if (st === 'blocked') { blocked++; need++; }
+          else if (st === 'submitted' || st === 'pending_driver') need++;
+        });
+        if (blocked > 0) return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-error border">${need}</span>`;
+        if (need > 0) return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-warning border">${need}</span>`;
+        return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tint-success border">済</span>`;
       }
       if (screenId === 'driver') {
         const q = STATE.ui.offlineQueue.length;
@@ -2025,6 +2270,7 @@
       document.getElementById('roleSwitcher').value = STATE.ui.rolePreview;
       document.getElementById('authRoleLabel').textContent =
         STATE.ui.rolePreview === 'admin' ? '管理者' :
+        STATE.ui.rolePreview === 'manager' ? '運行管理者' :
         STATE.ui.rolePreview === 'driver' ? 'ドライバー' :
         STATE.ui.rolePreview === 'partner' ? '協力会社' : 'ゲスト閲覧';
 
@@ -3428,6 +3674,10 @@
                             <div class="text-sm font-bold truncate flex items-center gap-1.5">
                               <span>${esc(v.driverName)}</span>
                               <span class="px-1.5 py-0.5 rounded border text-xs font-medium ${v.ownership === 'partner' ? 'tint-chart4' : 'tint-muted'}">${v.ownership === 'partner' ? '傭車' : '自社'}</span>
+                              ${v.ownership === 'own' ? (() => {
+                                const rcSum = getVehicleRollCallSummary(v);
+                                return `<button type="button" onclick="event.stopPropagation(); openRollCallModal('${v.id}','pre');" class="px-1.5 py-0.5 rounded border text-xs font-semibold ${rcSum.cls} hover:opacity-85" title="クリックで点呼詳細・承認">${esc(rcSum.short)}</button>`;
+                              })() : ''}
                             </div>
                             <div class="text-xs text-[var(--muted-foreground)] mt-0.5 truncate" title="${esc(formatVehicleSpec(v))}">${esc(v.id)}・${esc(formatVehicleSpec(v))}</div>
                           </div>
@@ -3956,6 +4206,7 @@
               <button onclick="navigate('timeline')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">稼働タイムライン →</button>
               <button onclick="navigate('assign')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">配車割当ボード →</button>
               <button onclick="navigate('fleet')" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">動態管制マップ →</button>
+              <button onclick="navigate('rollcall')" class="px-3 py-1.5 rounded-lg border tint-primary font-semibold hover:opacity-85">点呼・アルコール管理 →</button>
             </div>
           </div>
 
@@ -4014,6 +4265,10 @@
                       <div class="flex flex-wrap items-center gap-1.5">
                         <span class="text-sm font-bold">${esc(v.driverName)}</span>
                         <span class="px-1.5 py-0.5 rounded border text-xs font-medium ${v.ownership==='partner'?'tint-chart4':'tint-muted'}">${v.ownership==='partner' ? '傭車' : '自社'}</span>
+                        ${v.ownership === 'own' ? (() => {
+                          const rcSum = getVehicleRollCallSummary(v);
+                          return `<button type="button" onclick="event.stopPropagation(); openRollCallModal('${v.id}','pre');" class="px-1.5 py-0.5 rounded border text-xs font-semibold ${rcSum.cls}">${esc(rcSum.short)}</button>`;
+                        })() : ''}
                         <span class="px-2 py-0.5 rounded-full border text-xs font-semibold ${status.cls}">${esc(status.label)}</span>
                       </div>
                       <div class="text-xs text-[var(--muted-foreground)] mt-0.5">
@@ -4062,6 +4317,7 @@
                 <div class="pt-2 border-t border-[var(--border)] flex flex-wrap items-center justify-end gap-1.5 text-xs">
                   ${trip ? `<button onclick="STATE.ui.selectedTripId='${trip.id}'; navigate('timeline');" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] font-medium">時間軸</button>` : ''}
                   <button onclick="STATE.ui.fleetListMode='vehicle'; STATE.ui.selectedVehicleId='${v.id}'; STATE.ui.selectedFleetOrderId=null; STATE.ui.mapZoomManualOverride=false; navigate('fleet');" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] font-medium">動態</button>
+                  ${v.ownership === 'own' ? `<button onclick="openRollCallModal('${v.id}','pre');" class="px-2.5 py-1 rounded border tint-primary font-semibold hover:opacity-85">点呼</button>` : ''}
                   ${v.driverName !== '未割当'
                     ? `<button onclick="STATE.ui.driverVehicleId='${v.id}'; navigate('driver');" class="px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] font-medium">PWA</button>`
                     : `<button onclick="navigate('partner');" class="px-2.5 py-1 rounded border tint-chart4 font-medium">協力会社</button>`
@@ -4105,6 +4361,10 @@
                             <div class="font-bold flex flex-wrap items-center gap-1.5">
                               <span>${esc(v.driverName)}</span>
                               <span class="px-1.5 py-0.5 rounded border text-xs font-medium ${v.ownership==='partner'?'tint-chart4':'tint-muted'}">${v.ownership==='partner'?'傭車':'自社'}</span>
+                              ${v.ownership === 'own' ? (() => {
+                                const rcSum = getVehicleRollCallSummary(v);
+                                return `<button type="button" onclick="event.stopPropagation(); openRollCallModal('${v.id}','pre');" class="px-1.5 py-0.5 rounded border text-xs font-semibold ${rcSum.cls}">${esc(rcSum.short)}</button>`;
+                              })() : ''}
                             </div>
                             <div class="text-[var(--muted-foreground)] mt-0.5">${esc(dep ? dep.short : v.depotId)}${partner ? `・${esc(partner.code)}` : ''} ｜ ${esc(v.licenseType || '-')} ｜ ${esc(v.shiftWindow || '-')}</div>
                           </div>
@@ -4156,6 +4416,7 @@
                       <td class="py-3 px-3 text-right whitespace-nowrap" onclick="event.stopPropagation()">
                         ${trip ? `<button onclick="STATE.ui.selectedTripId='${trip.id}'; navigate('timeline');" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] font-medium">時間軸</button>` : ''}
                         <button onclick="STATE.ui.fleetListMode='vehicle'; STATE.ui.selectedVehicleId='${v.id}'; STATE.ui.selectedFleetOrderId=null; STATE.ui.mapZoomManualOverride=false; navigate('fleet');" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] font-medium ml-1">動態</button>
+                        ${v.ownership === 'own' ? `<button onclick="openRollCallModal('${v.id}','pre');" class="px-2 py-1 rounded border tint-primary font-semibold ml-1">点呼</button>` : ''}
                         ${v.driverName !== '未割当'
                           ? `<button onclick="STATE.ui.driverVehicleId='${v.id}'; navigate('driver');" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] font-medium ml-1">PWA</button>`
                           : `<button onclick="navigate('partner');" class="px-2 py-1 rounded border tint-chart4 font-medium ml-1">協力会社</button>`
@@ -6007,6 +6268,640 @@
       `;
     }
 
+
+    /* =====================================================================
+     * SCREEN: 点呼・アルコール管理 (パターンA：TMS一体型)
+     * ===================================================================== */
+
+    function getRollCallRecord(vehicleId, type = 'pre') {
+      return (STATE.rollCalls || []).find(rc => rc.vehicleId === vehicleId && rc.type === type) || null;
+    }
+
+    function getVehicleRollCallSummary(v) {
+      if (!v || v.ownership !== 'own') {
+        return { status: 'partner', ...ROLLCALL_STATUS_META.partner, record: null };
+      }
+      const rc = getRollCallRecord(v.id, 'pre');
+      const st = rc ? rc.status : 'pending_driver';
+      const meta = ROLLCALL_STATUS_META[st] || ROLLCALL_STATUS_META.pending_driver;
+      return { status: st, ...meta, record: rc };
+    }
+
+    function updateRollCallSearch(val, caretPos, ev) {
+      if (ev && ev.isComposing) return;
+      STATE.ui.rollCallSearch = String(val || '');
+      const host = document.getElementById('rollCallTableHost');
+      if (host) host.innerHTML = renderRollCallTableHtml();
+      const inp = document.getElementById('rollCallSearchInput');
+      if (inp && document.activeElement !== inp) {
+        try {
+          inp.focus({ preventScroll: true });
+          if (typeof caretPos === 'number') inp.setSelectionRange(caretPos, caretPos);
+        } catch (_) {}
+      }
+    }
+
+    function getRollCallRows(stageFilter) {
+      const stage = stageFilter || STATE.ui.rollCallStageFilter || 'pre';
+      const vehs = STATE.vehicles.filter(v => matchesDepot(v.depotId));
+      const tripByVeh = {};
+      STATE.trips.forEach(t => { tripByVeh[t.vehicleId] = t; });
+      const rows = [];
+
+      if (stage === 'pre') {
+        vehs.forEach(v => {
+          const trip = tripByVeh[v.id] || null;
+          if (v.ownership === 'partner') {
+            rows.push({ kind: 'partner', type: 'pre', v, trip, rc: null, status: 'partner' });
+          } else {
+            const rc = getRollCallRecord(v.id, 'pre');
+            rows.push({ kind: 'own', type: 'pre', v, trip, rc, status: rc ? rc.status : 'pending_driver' });
+          }
+        });
+      } else if (stage === 'mid') {
+        (STATE.rollCalls || []).filter(rc => rc.type === 'mid' && matchesDepot(rc.depotId)).forEach(rc => {
+          const v = getVehicle(rc.vehicleId);
+          if (v) rows.push({ kind: 'own', type: 'mid', v, trip: tripByVeh[v.id] || null, rc, status: rc.status });
+        });
+        vehs.filter(v => v.ownership === 'own' && !(STATE.rollCalls || []).some(rc => rc.vehicleId === v.id && rc.type === 'mid') && (tripByVeh[v.id]?.stops?.length || 0) >= 3).forEach(v => {
+          rows.push({ kind: 'own', type: 'mid', v, trip: tripByVeh[v.id] || null, rc: null, status: 'pending_driver' });
+        });
+      } else if (stage === 'post') {
+        vehs.filter(v => v.ownership === 'own').forEach(v => {
+          const rc = getRollCallRecord(v.id, 'post');
+          rows.push({ kind: 'own', type: 'post', v, trip: tripByVeh[v.id] || null, rc, status: rc ? rc.status : 'pending_driver' });
+        });
+      } else {
+        (STATE.rollCalls || []).filter(rc => matchesDepot(rc.depotId)).forEach(rc => {
+          const v = getVehicle(rc.vehicleId);
+          if (v) rows.push({ kind: 'own', type: rc.type, v, trip: tripByVeh[v.id] || null, rc, status: rc.status });
+        });
+        vehs.filter(v => v.ownership === 'partner').forEach(v => {
+          rows.push({ kind: 'partner', type: 'pre', v, trip: tripByVeh[v.id] || null, rc: null, status: 'partner' });
+        });
+      }
+      return rows;
+    }
+
+    function filterRollCallRows(rows) {
+      const sf = STATE.ui.rollCallStatusFilter || 'all';
+      const q = (STATE.ui.rollCallSearch || '').trim().toLowerCase();
+      return rows.filter(r => {
+        if (sf === 'action_needed' && !['blocked', 'submitted', 'pending_driver'].includes(r.status)) return false;
+        if (['submitted', 'pending_driver', 'approved', 'blocked', 'partner'].includes(sf) && r.status !== sf) return false;
+        if (q) {
+          const dep = getDepot(r.v.depotId);
+          const hay = [r.v.id, r.v.driverName, r.v.plate, dep ? dep.name : '', dep ? dep.short : '', r.rc ? r.rc.method : '', r.rc ? r.rc.instructions : '', r.rc ? r.rc.dailyInspectionNote : ''].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderRollCallTableHtml() {
+      const allRows = getRollCallRows(STATE.ui.rollCallStageFilter);
+      const rows = filterRollCallRows(allRows);
+      const stageOrder = { blocked: 0, submitted: 1, pending_driver: 2, approved: 3, partner: 4 };
+      rows.sort((a, b) => (stageOrder[a.status] ?? 9) - (stageOrder[b.status] ?? 9));
+
+      if (rows.length === 0) {
+        return `<div class="p-8 text-center text-xs text-[var(--muted-foreground)]">条件に一致する点呼対象レコードがありません。</div>`;
+      }
+      return `
+        <div class="overflow-x-auto thin-scroll">
+          <table class="w-full text-xs border-collapse min-w-[960px]">
+            <thead>
+              <tr class="border-b border-[var(--border)] bg-[var(--content)] text-left text-[var(--muted-foreground)]">
+                <th class="py-2.5 px-3 font-semibold">車両 / ドライバー・営業所</th>
+                <th class="py-2.5 px-2 font-semibold">種別 / 方法</th>
+                <th class="py-2.5 px-2 font-semibold">アルコール検知</th>
+                <th class="py-2.5 px-2 font-semibold">健康・日常点検・免許</th>
+                <th class="py-2.5 px-2 font-semibold">判定 / 執行時刻・指示</th>
+                <th class="py-2.5 px-3 font-semibold text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[var(--border)]">
+              ${rows.map(r => {
+                const { v, rc, type, status } = r;
+                const dep = getDepot(v.depotId);
+                const meta = ROLLCALL_STATUS_META[status] || ROLLCALL_STATUS_META.pending_driver;
+                const typeLbl = ROLLCALL_TYPE_META[type]?.short || '乗務前';
+                if (status === 'partner') {
+                  return `
+                    <tr class="bg-[var(--card)] opacity-80">
+                      <td class="py-3 px-3">
+                        <div class="font-bold flex flex-wrap items-center gap-1.5">
+                          <span class="font-mono text-[var(--muted-foreground)]">${esc(v.id)}</span>
+                          <span>${esc(v.driverName)}</span>
+                          <span class="px-1.5 py-0.5 rounded border text-xs font-medium tint-chart4">傭車</span>
+                        </div>
+                        <div class="text-[var(--muted-foreground)] mt-0.5">${esc(dep ? dep.short : v.depotId)} ｜ ${esc(v.plate)}</div>
+                      </td>
+                      <td class="py-3 px-2 text-[var(--muted-foreground)]">協力会社実施</td>
+                      <td class="py-3 px-2 text-[var(--muted-foreground)]">—</td>
+                      <td class="py-3 px-2 text-[var(--muted-foreground)]">—</td>
+                      <td class="py-3 px-2"><span class="px-2 py-0.5 rounded-full border font-semibold ${meta.cls}">${esc(meta.label)}</span></td>
+                      <td class="py-3 px-3 text-right text-[var(--muted-foreground)] whitespace-nowrap">対象外（実運送側で保管）</td>
+                    </tr>
+                  `;
+                }
+                const alcMg = rc ? Number(rc.alcoholMgL || 0) : 0;
+                const alcNg = alcMg > 0 || (rc && rc.alcoholDetected);
+                const hStat = rc ? rc.healthStatus : 'ok';
+                const iStat = rc ? rc.dailyInspectionStatus : 'ok';
+                const canQuick = status === 'submitted' && !alcNg && hStat !== 'ng' && iStat !== 'ng' && (rc?.licenseCarried !== false);
+                return `
+                  <tr class="surface-hover transition ${status === 'blocked' ? 'bg-[var(--card)]' : ''}" style="${status === 'blocked' ? 'box-shadow: inset 4px 0 0 var(--error);' : status === 'submitted' ? 'box-shadow: inset 4px 0 0 var(--warning);' : ''}">
+                    <td class="py-3 px-3">
+                      <div class="font-bold flex flex-wrap items-center gap-1.5">
+                        <span class="font-mono text-[var(--primary)]">${esc(v.id)}</span>
+                        <span>${esc(v.driverName)}</span>
+                        <span class="px-1.5 py-0.5 rounded border text-xs font-medium tint-muted">自社</span>
+                      </div>
+                      <div class="text-[var(--muted-foreground)] mt-0.5">${esc(dep ? dep.short : v.depotId)} ｜ ${esc(v.plate)} ｜ ${esc(v.shiftWindow || '-')}</div>
+                    </td>
+                    <td class="py-3 px-2">
+                      <span class="px-1.5 py-0.5 rounded border bg-[var(--content)] border-[var(--border)] font-semibold">${esc(typeLbl)}</span>
+                      <div class="text-[var(--muted-foreground)] mt-1">${rc ? esc(rc.method) : '未実施'}</div>
+                    </td>
+                    <td class="py-3 px-2 tabular-nums">
+                      ${!rc || status === 'pending_driver' ? `<span class="text-[var(--muted-foreground)]">未測定</span>` : `
+                        <div class="font-mono font-bold" style="color:${alcNg ? 'var(--error)' : 'var(--success)'};">${alcMg.toFixed(2)} mg/L</div>
+                        <div class="text-[var(--muted-foreground)] mt-0.5">${rc.alcoholPhoto ? `📷 証跡あり` : '写真なし'}</div>
+                      `}
+                    </td>
+                    <td class="py-3 px-2">
+                      ${!rc || status === 'pending_driver' ? `<span class="text-[var(--muted-foreground)]">未確認</span>` : `
+                        <div class="flex flex-wrap gap-1">
+                          <span class="px-1.5 py-0.5 rounded border font-semibold ${hStat === 'ng' ? 'tint-error' : hStat === 'caution' ? 'tint-warning' : 'tint-success'}">健康:${hStat === 'ng' ? 'NG' : hStat === 'caution' ? '注意' : 'OK'}</span>
+                          <span class="px-1.5 py-0.5 rounded border font-semibold ${iStat === 'ng' ? 'tint-error' : iStat === 'caution' ? 'tint-warning' : 'tint-success'}">点検:${iStat === 'ng' ? 'NG' : iStat === 'caution' ? '注意' : 'OK'}</span>
+                          <span class="px-1.5 py-0.5 rounded border font-semibold ${rc.licenseCarried ? 'tint-muted' : 'tint-error'}">${rc.licenseCarried ? '免許携帯' : '免許未確認'}</span>
+                        </div>
+                        ${rc.dailyInspectionNote && iStat !== 'ok' ? `<div class="mt-1 font-medium" style="color:var(--error);">${esc(rc.dailyInspectionNote)}</div>` : rc.healthNote ? `<div class="text-[var(--muted-foreground)] mt-0.5 truncate max-w-[200px]">${esc(rc.healthNote)}</div>` : ''}
+                      `}
+                    </td>
+                    <td class="py-3 px-2">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="px-2 py-0.5 rounded-full border font-semibold ${meta.cls}">${esc(meta.label)}</span>
+                        ${rc && !rc.synced ? `<span class="px-1.5 py-0.5 rounded border tint-warning font-semibold">未同期</span>` : ''}
+                      </div>
+                      <div class="text-[var(--muted-foreground)] mt-1 tabular-nums">
+                        ${rc?.approvedAt ? `承認 ${esc(rc.approvedAt.slice(0,5))}・${esc((rc.managerName || '').split('（')[0])}` : rc?.submittedAt ? `申告 ${esc(rc.submittedAt.slice(0,5))}（承認待）` : '申告・執行待ち'}
+                      </div>
+                      ${rc?.instructions ? `<div class="text-[var(--foreground)] mt-0.5 truncate max-w-[230px]" title="${esc(rc.instructions)}">指示: ${esc(rc.instructions)}</div>` : ''}
+                    </td>
+                    <td class="py-3 px-3 text-right whitespace-nowrap">
+                      <div class="inline-flex flex-wrap justify-end gap-1">
+                        ${canQuick ? `<button onclick="quickApproveRollCall('${v.id}','${type}')" class="px-2 py-1 rounded border tint-success font-bold hover:opacity-85">ワンクリック承認</button>` : ''}
+                        <button onclick="openRollCallModal('${v.id}','${type}')" class="px-2 py-1 rounded border ${status === 'blocked' ? 'tint-error font-bold' : status === 'approved' ? 'border-[var(--border)] bg-[var(--content)] font-medium' : 'tint-primary font-semibold'} hover:opacity-85">
+                          ${status === 'blocked' ? '再確認・対応' : status === 'approved' ? '詳細・履歴' : '点呼執行'}
+                        </button>
+                        ${type === 'pre' && status === 'approved' ? `<button onclick="openRollCallModal('${v.id}','post')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">乗務後点呼</button>` : ''}
+                        <button onclick="STATE.ui.driverVehicleId='${v.id}'; STATE.ui.driverTab='rollcall'; navigate('driver');" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">PWA</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderRollCallScreen() {
+      const ownVehs = STATE.vehicles.filter(v => v.ownership === 'own' && matchesDepot(v.depotId));
+      const partnerVehs = STATE.vehicles.filter(v => v.ownership === 'partner' && matchesDepot(v.depotId));
+      let preApproved = 0, preSubmitted = 0, prePending = 0, preBlocked = 0;
+      ownVehs.forEach(v => {
+        const st = getVehicleRollCallSummary(v).status;
+        if (st === 'approved') preApproved++;
+        else if (st === 'submitted') preSubmitted++;
+        else if (st === 'blocked') preBlocked++;
+        else prePending++;
+      });
+      const ratePct = ownVehs.length ? Math.round((preApproved / ownVehs.length) * 100) : 100;
+      const midCount = (STATE.rollCalls || []).filter(rc => rc.type === 'mid' && matchesDepot(rc.depotId)).length;
+      const postDoneCount = (STATE.rollCalls || []).filter(rc => rc.type === 'post' && rc.status === 'approved' && matchesDepot(rc.depotId)).length;
+
+      return `
+        ${renderDateContextBar()}
+
+        <div class="rounded-xl border tint-primary px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="space-y-0.5 min-w-0">
+            <div class="font-bold text-[var(--foreground)]">法定点呼・アルコールチェック管理（パターンA：TMS一体型・法定1年保存）</div>
+            <div class="text-[var(--muted-foreground)]">自社車両のみ法定点呼対象（${ownVehs.length}台）／ 傭車・協力会社（${partnerVehs.length}台）は実運送会社側で実施・保管。変更履歴は監査ログへ自動記録されます。</div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <label class="flex items-center gap-1.5 text-[var(--muted-foreground)]">
+              <span>執行者:</span>
+              <select onchange="STATE.ui.rollCallManagerName=this.value;" class="px-2 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] font-semibold">
+                ${ROLLCALL_MANAGER_LIST.map(m => `<option value="${esc(m)}" ${STATE.ui.rollCallManagerName===m?'selected':''}>${esc(m)}</option>`).join('')}
+              </select>
+            </label>
+            <button onclick="exportRollCallCsv()" class="px-3 py-1.5 rounded-md font-bold hover:opacity-90 transition" style="background:var(--primary); color:var(--primary-foreground);">法定点呼簿CSV出力</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <button type="button" onclick="STATE.ui.rollCallStageFilter='pre'; STATE.ui.rollCallStatusFilter='approved'; renderAll();" class="text-left rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 hover:border-[var(--primary)] transition">
+            <div class="text-[var(--muted-foreground)] font-medium">乗務前点呼 完了率（自社）</div>
+            <div class="mt-1 flex items-baseline gap-2 tabular-nums">
+              <span class="text-2xl font-extrabold" style="color:var(--success);">${ratePct}%</span>
+              <span class="font-semibold text-[var(--muted-foreground)]">${preApproved} / ${ownVehs.length}台</span>
+            </div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">運行可承認済（乗務後完了 ${postDoneCount}件）</div>
+          </button>
+          <button type="button" onclick="STATE.ui.rollCallStageFilter='pre'; STATE.ui.rollCallStatusFilter='submitted'; renderAll();" class="text-left rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 hover:border-[var(--primary)] transition">
+            <div class="text-[var(--muted-foreground)] font-medium">承認待ち（PWA申告済）</div>
+            <div class="mt-1 flex items-baseline gap-2 tabular-nums">
+              <span class="text-2xl font-extrabold" style="color:var(--warning);">${preSubmitted}</span>
+              <span class="font-semibold text-[var(--muted-foreground)]">台</span>
+            </div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">正常値ならワンクリック承認可</div>
+          </button>
+          <button type="button" onclick="STATE.ui.rollCallStageFilter='pre'; STATE.ui.rollCallStatusFilter='pending_driver'; renderAll();" class="text-left rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 hover:border-[var(--primary)] transition">
+            <div class="text-[var(--muted-foreground)] font-medium">未点呼（自社）</div>
+            <div class="mt-1 flex items-baseline gap-2 tabular-nums">
+              <span class="text-2xl font-extrabold text-[var(--foreground)]">${prePending}</span>
+              <span class="font-semibold text-[var(--muted-foreground)]">台</span>
+            </div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">出庫前に点呼承認が必要</div>
+          </button>
+          <button type="button" onclick="STATE.ui.rollCallStageFilter='pre'; STATE.ui.rollCallStatusFilter='blocked'; renderAll();" class="text-left rounded-xl border ${preBlocked>0?'tint-error':'border-[var(--border)] bg-[var(--card)]'} p-3.5 hover:opacity-90 transition">
+            <div class="font-medium ${preBlocked>0?'':'text-[var(--muted-foreground)]'}">異常・運行停止</div>
+            <div class="mt-1 flex items-baseline gap-2 tabular-nums">
+              <span class="text-2xl font-extrabold" style="color:${preBlocked>0?'var(--error)':'var(--foreground)'};">${preBlocked}</span>
+              <span class="font-semibold text-[var(--muted-foreground)]">台（傭車対象外 ${partnerVehs.length}台）</span>
+            </div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">検知陽性・体調不良・日常点検NG</div>
+          </button>
+        </div>
+
+        <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+          <div class="p-3.5 border-b border-[var(--border)] space-y-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="inline-flex flex-wrap items-center p-1 rounded-lg bg-[var(--content)] border border-[var(--border)] font-semibold">
+                ${[
+                  ['pre', `乗務前点呼 (${ownVehs.length}+傭${partnerVehs.length})`],
+                  ['mid', `中間点呼 (${midCount}件記録)`],
+                  ['post', `乗務後点呼 (${postDoneCount}件完了)`],
+                  ['all', '全種別一覧']
+                ].map(([k, lbl]) => `
+                  <button onclick="STATE.ui.rollCallStageFilter='${k}'; STATE.ui.rollCallStatusFilter='all'; renderAll();" class="px-3 py-1.5 rounded-md transition ${STATE.ui.rollCallStageFilter===k?'bg-[var(--card)] shadow-sm text-[var(--primary)]':'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}">${lbl}</button>
+                `).join('')}
+              </div>
+              <input id="rollCallSearchInput" type="text" value="${esc(STATE.ui.rollCallSearch || '')}"
+                oninput="updateRollCallSearch(this.value, this.selectionStart, event)"
+                placeholder="車両ID・ドライバー・営業所・点検内容で検索..."
+                class="flex-1 sm:flex-none sm:w-[270px] min-w-[200px] px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] text-xs focus:outline-none focus:border-[var(--primary)]"/>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              ${[
+                ['all', 'すべて'],
+                ['action_needed', '要対応'],
+                ['submitted', '承認待ち'],
+                ['pending_driver', '未点呼'],
+                ['approved', '点呼済'],
+                ['blocked', '異常・運行停止'],
+                ['partner', '傭車(対象外)']
+              ].map(([k, lbl]) => `
+                <button onclick="STATE.ui.rollCallStatusFilter='${k}'; renderAll();" class="px-2.5 py-1 rounded-full border font-semibold transition ${STATE.ui.rollCallStatusFilter===k?'tint-primary':'border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}">${lbl}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div id="rollCallTableHost">${renderRollCallTableHtml()}</div>
+        </section>
+      `;
+    }
+
+    function quickApproveRollCall(vehicleId, type = 'pre') {
+      const v = getVehicle(vehicleId);
+      const rc = getRollCallRecord(vehicleId, type);
+      if (!v || !rc || rc.status !== 'submitted') return;
+      if (Number(rc.alcoholMgL) > 0 || rc.alcoholDetected || rc.healthStatus === 'ng' || rc.dailyInspectionStatus === 'ng' || !rc.licenseCarried) {
+        showToast('異常項目があるためワンクリック承認できません。詳細画面で確認してください', 'error');
+        openRollCallModal(vehicleId, type);
+        return;
+      }
+      const nowFull = formatNowTime();
+      const mgr = STATE.ui.rollCallManagerName || ROLLCALL_MANAGERS[v.depotId] || ROLLCALL_MANAGER_LIST[0];
+      rc.status = 'approved';
+      rc.approvedAt = nowFull;
+      rc.managerName = mgr;
+      if (!rc.instructions) rc.instructions = '速度順守・荷待ち30分超は即連絡';
+      rc.auditLog = rc.auditLog || [];
+      rc.auditLog.unshift({ time: nowFull, actor: mgr, action: `${rc.method}でワンクリック承認（運行可）` });
+      STATE.ui.sseLogs.unshift({
+        time: nowFull.slice(0, 5),
+        text: `点呼承認：${v.id} ${v.driverName}（${ROLLCALL_TYPE_META[type].label}・運行可）`,
+        unread: true
+      });
+      showToast(`${v.id} ${v.driverName} の${ROLLCALL_TYPE_META[type].label}を承認しました`, 'success');
+      renderAll();
+    }
+
+    function openRollCallModal(vehicleId, type = 'pre') {
+      const v = getVehicle(vehicleId);
+      if (!v) return;
+      if (v.ownership !== 'own') {
+        showToast('協力会社（傭車）車両の法定点呼は実運送会社側で実施します', 'info');
+        return;
+      }
+      const rc = getRollCallRecord(vehicleId, type);
+      const dep = getDepot(v.depotId);
+      const alcVal = rc ? Number(rc.alcoholMgL || 0).toFixed(2) : '0.00';
+      const method = rc ? rc.method : '対面';
+      const hStat = rc ? rc.healthStatus : 'ok';
+      const iStat = rc ? rc.dailyInspectionStatus : 'ok';
+      const photoOn = rc ? Boolean(rc.alcoholPhoto) : true;
+      const licOn = rc ? rc.licenseCarried !== false : true;
+      const mgrDefault = rc?.managerName || STATE.ui.rollCallManagerName || ROLLCALL_MANAGERS[v.depotId] || ROLLCALL_MANAGER_LIST[0];
+      const auditRows = rc?.auditLog || [];
+
+      openModal(`
+        <div class="p-4 border-b border-[var(--border)] flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold">${esc(ROLLCALL_TYPE_META[type]?.label || '乗務前点呼')} — 執行・承認画面</h3>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">${esc(v.id)} ${esc(v.driverName)} ／ ${esc(dep ? dep.name : v.depotId)} ／ ${esc(v.plate)}</div>
+          </div>
+          <button onclick="closeModal()" class="p-1.5 rounded border border-[var(--border)] text-xs">✕</button>
+        </div>
+        <div class="p-4 space-y-3 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <label class="space-y-1">
+              <span class="font-bold block">点呼種別</span>
+              <select id="rcTypeInput" onchange="openRollCallModal('${v.id}', this.value)" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-semibold">
+                <option value="pre" ${type==='pre'?'selected':''}>乗務前点呼</option>
+                <option value="mid" ${type==='mid'?'selected':''}>中間点呼</option>
+                <option value="post" ${type==='post'?'selected':''}>乗務後点呼</option>
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold block">点呼方法</span>
+              <select id="rcMethodInput" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-semibold">
+                ${['対面', 'IT点呼', '遠隔点呼', '電話'].map(m => `<option value="${m}" ${method===m?'selected':''}>${m}</option>`).join('')}
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold block">執行者（運行管理者）</span>
+              <select id="rcManagerInput" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-semibold">
+                ${ROLLCALL_MANAGER_LIST.map(m => `<option value="${esc(m)}" ${mgrDefault===m?'selected':''}>${esc(m)}</option>`).join('')}
+              </select>
+            </label>
+          </div>
+
+          <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="font-bold">アルコール検知器測定値 (mg/L)</span>
+              <div class="flex gap-1.5">
+                <button type="button" onclick="document.getElementById('rcAlcoholInput').value='0.00'" class="px-2 py-0.5 rounded border tint-success font-semibold">0.00 正常</button>
+                <button type="button" onclick="document.getElementById('rcAlcoholInput').value='0.15'" class="px-2 py-0.5 rounded border tint-error font-semibold">0.15 異常テスト</button>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <input id="rcAlcoholInput" type="number" step="0.01" min="0" max="2" value="${esc(alcVal)}" class="w-28 px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] font-mono text-sm font-bold tabular-nums"/>
+              <label class="inline-flex items-center gap-1.5 font-medium cursor-pointer">
+                <input id="rcPhotoCheck" type="checkbox" ${photoOn ? 'checked' : ''} class="w-4 h-4 accent-[var(--primary)]"/>
+                <span>測定器表示の撮影証跡あり</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="space-y-1.5">
+              <label class="font-bold block">健康・睡眠状態</label>
+              <select id="rcHealthInput" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-semibold">
+                <option value="ok" ${hStat==='ok'?'selected':''}>良好</option>
+                <option value="caution" ${hStat==='caution'?'selected':''}>やや疲労・経過観察</option>
+                <option value="ng" ${hStat==='ng'?'selected':''}>体調不良（乗務不可）</option>
+              </select>
+              <input id="rcHealthNote" type="text" value="${esc(rc?.healthNote || '')}" placeholder="睡眠時間・体調メモ" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)]"/>
+            </div>
+            <div class="space-y-1.5">
+              <label class="font-bold block">日常点検（車両・冷凍機）</label>
+              <select id="rcInspInput" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-semibold">
+                <option value="ok" ${iStat==='ok'?'selected':''}>異常なし</option>
+                <option value="caution" ${iStat==='caution'?'selected':''}>軽微な要確認</option>
+                <option value="ng" ${iStat==='ng'?'selected':''}>異常あり（運行停止）</option>
+              </select>
+              <input id="rcInspNote" type="text" value="${esc(rc?.dailyInspectionNote || '')}" placeholder="不具合箇所・対応状況" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)]"/>
+            </div>
+          </div>
+
+          <label class="inline-flex items-center gap-2 font-semibold cursor-pointer">
+            <input id="rcLicenseCheck" type="checkbox" ${licOn ? 'checked' : ''} class="w-4 h-4 accent-[var(--primary)]"/>
+            <span>運転免許証の携帯を確認済</span>
+          </label>
+
+          ${type === 'post' ? `
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-3 space-y-2">
+              <label class="inline-flex items-center gap-2 font-bold cursor-pointer">
+                <input id="rcPostOkCheck" type="checkbox" ${rc?.postVehicleOk !== false ? 'checked' : ''} class="w-4 h-4 accent-[var(--primary)]"/>
+                <span>帰庫後の車両・積載・自動車不具合なし</span>
+              </label>
+              <input id="rcPostNote" type="text" value="${esc(rc?.postHandoverNote || '')}" placeholder="道路状況・交代ドライバーへの引継ぎ事項" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)]"/>
+            </div>
+          ` : ''}
+
+          <div class="space-y-1.5">
+            <span class="font-bold block">運行管理者 指示事項</span>
+            <div class="flex flex-wrap gap-1.5">
+              ${['速度順守・車間確保', '積雪・凍結注意', '荷待ち30分超は即連絡', '温度管理徹底'].map(chip => `
+                <button type="button" onclick="const el=document.getElementById('rcInstInput'); if(el) el.value='${chip}';" class="px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)]">${chip}</button>
+              `).join('')}
+            </div>
+            <input id="rcInstInput" type="text" value="${esc(rc?.instructions || '')}" placeholder="ドライバーへの指示事項を入力" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)]"/>
+          </div>
+
+          <div class="pt-2 border-t border-[var(--border)] flex flex-wrap justify-end gap-2">
+            <button type="button" onclick="closeModal()" class="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--content)] font-semibold">キャンセル</button>
+            <button type="button" onclick="saveRollCallFromModal('${v.id}','blocked')" class="px-3 py-2 rounded-lg border tint-error font-bold hover:opacity-85">異常・運行停止として記録</button>
+            <button type="button" onclick="saveRollCallFromModal('${v.id}','approved')" class="px-4 py-2 rounded-lg font-bold hover:opacity-90" style="background:var(--success); color:var(--primary-foreground);">承認（運行可）</button>
+          </div>
+
+          <div class="pt-3 border-t border-[var(--border)] space-y-1.5">
+            <div class="font-bold">監査履歴（法定1年保存・変更ログ）</div>
+            ${auditRows.length === 0 ? `<div class="p-2.5 rounded border border-dashed border-[var(--border)] text-[var(--muted-foreground)]">まだ記録はありません</div>` : `
+              <div class="space-y-1 max-h-[140px] overflow-y-auto thin-scroll">
+                ${auditRows.map(al => `
+                  <div class="px-2.5 py-1.5 rounded bg-[var(--content)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                    <span><strong class="font-mono">${esc(al.time)}</strong>　${esc(al.actor)}</span>
+                    <span class="text-[var(--muted-foreground)]">${esc(al.action)}</span>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      `, 'max-w-2xl');
+    }
+
+    function saveRollCallFromModal(vehicleId, decision) {
+      const v = getVehicle(vehicleId);
+      if (!v) return;
+      const type = document.getElementById('rcTypeInput')?.value || 'pre';
+      const method = document.getElementById('rcMethodInput')?.value || '対面';
+      const mgr = document.getElementById('rcManagerInput')?.value || ROLLCALL_MANAGER_LIST[0];
+      const alcVal = Math.max(0, Number(document.getElementById('rcAlcoholInput')?.value || 0));
+      const photoOn = Boolean(document.getElementById('rcPhotoCheck')?.checked);
+      const healthStatus = document.getElementById('rcHealthInput')?.value || 'ok';
+      const healthNote = (document.getElementById('rcHealthNote')?.value || '').trim();
+      const inspStatus = document.getElementById('rcInspInput')?.value || 'ok';
+      const inspNote = (document.getElementById('rcInspNote')?.value || '').trim();
+      const licenseCarried = Boolean(document.getElementById('rcLicenseCheck')?.checked);
+      const instructions = (document.getElementById('rcInstInput')?.value || '').trim();
+      const postVehicleOk = document.getElementById('rcPostOkCheck') ? Boolean(document.getElementById('rcPostOkCheck').checked) : true;
+      const postHandoverNote = (document.getElementById('rcPostNote')?.value || '').trim();
+
+      if (decision === 'approved') {
+        const reasons = [];
+        if (alcVal > 0) reasons.push(`アルコール測定値 ${alcVal.toFixed(2)} mg/L（0.00超）`);
+        if (healthStatus === 'ng') reasons.push('健康状態が「体調不良」');
+        if (inspStatus === 'ng') reasons.push('日常点検が「異常あり」');
+        if (!licenseCarried) reasons.push('運転免許証の携帯未確認');
+        if (reasons.length > 0) {
+          showToast(`承認できません：${reasons.join('／')}。「異常・運行停止」で記録してください`, 'error');
+          return;
+        }
+      }
+
+      const nowFull = formatNowTime();
+      const yymmdd = STATE.ui.activeDate.replace(/-/g, '').slice(2);
+      const trip = STATE.trips.find(t => t.vehicleId === v.id) || null;
+      let rc = getRollCallRecord(v.id, type);
+      if (!rc) {
+        rc = {
+          id: `RC-${yymmdd}-${v.id}-${type.toUpperCase()}`,
+          dateIso: STATE.ui.activeDate, vehicleId: v.id, tripId: trip ? trip.id : null,
+          depotId: v.depotId, driverName: v.driverName, type, synced: true, auditLog: []
+        };
+        STATE.rollCalls = STATE.rollCalls || [];
+        STATE.rollCalls.push(rc);
+      }
+      rc.method = method;
+      rc.alcoholMgL = alcVal;
+      rc.alcoholDetected = alcVal > 0;
+      rc.alcoholPhoto = photoOn ? (rc.alcoholPhoto || `測定器_${nowFull.slice(0,5).replace(':','')}.jpg (42KB)`) : '';
+      rc.healthStatus = healthStatus;
+      rc.healthNote = healthNote;
+      rc.dailyInspectionStatus = inspStatus;
+      rc.dailyInspectionNote = inspNote;
+      rc.licenseCarried = licenseCarried;
+      rc.instructions = instructions;
+      rc.postVehicleOk = postVehicleOk;
+      rc.postHandoverNote = postHandoverNote;
+      rc.status = decision;
+      rc.managerName = mgr;
+      rc.submittedAt = rc.submittedAt || nowFull;
+      rc.approvedAt = nowFull;
+      rc.synced = true;
+      rc.auditLog = rc.auditLog || [];
+      rc.auditLog.unshift({
+        time: nowFull,
+        actor: mgr,
+        action: decision === 'approved'
+          ? `${method}で${ROLLCALL_TYPE_META[type].label}を承認（${alcVal.toFixed(2)} mg/L）`
+          : `異常・運行停止判定で記録（${alcVal.toFixed(2)} mg/L / 健康:${ROLLCALL_HEALTH_LABELS[healthStatus]} / 点検:${ROLLCALL_INSP_LABELS[inspStatus]}）`
+      });
+
+      STATE.ui.sseLogs.unshift({
+        time: nowFull.slice(0, 5),
+        text: decision === 'approved'
+          ? `点呼承認：${v.id} ${v.driverName}（${ROLLCALL_TYPE_META[type].label}・運行可）`
+          : `運行停止通知：${v.id} ${v.driverName}（点呼異常・配車確認要）`,
+        unread: true
+      });
+      closeModal();
+      showToast(decision === 'approved' ? `${v.id} ${v.driverName} の点呼を承認しました` : `${v.id} ${v.driverName} を「異常・運行停止」で記録しました`, decision === 'approved' ? 'success' : 'error');
+      renderAll();
+    }
+
+    function exportRollCallCsv() {
+      const headers = ['実施日','営業所','点呼種別','車両ID','ナンバー','ドライバー名','区分','点呼方法','アルコール検知器','測定値(mg/L)','写真証跡','健康・睡眠','日常点検','免許確認','指示事項','判定','執行者','申告時刻','承認時刻'];
+      const csvEsc = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+      const lines = [headers.map(csvEsc).join(',')];
+      const rows = getRollCallRows('all');
+      rows.forEach(({ v, rc, type, status }) => {
+        const dep = getDepot(v.depotId);
+        if (status === 'partner') {
+          lines.push([STATE.ui.activeDate, dep ? dep.name : v.depotId, '対象外', v.id, v.plate, v.driverName, '傭車(協力会社)', '協力会社実施', '—', '', '', '', '', '', '', '対象外（実運送側実施）', '', '', ''].map(csvEsc).join(','));
+          return;
+        }
+        lines.push([
+          STATE.ui.activeDate, dep ? dep.name : v.depotId, ROLLCALL_TYPE_META[type]?.label || type,
+          v.id, v.plate, v.driverName, '自社', rc?.method || '', rc?.alcoholDetected ? '検知あり' : '正常(0.00)',
+          rc ? Number(rc.alcoholMgL || 0).toFixed(2) : '', rc?.alcoholPhoto ? 'あり' : 'なし',
+          ROLLCALL_HEALTH_LABELS[rc?.healthStatus || 'ok'], ROLLCALL_INSP_LABELS[rc?.dailyInspectionStatus || 'ok'],
+          rc?.licenseCarried !== false ? '確認済' : '未確認', rc?.instructions || '',
+          ROLLCALL_STATUS_META[status]?.label || status, rc?.managerName || '',
+          rc?.submittedAt || '', rc?.approvedAt || ''
+        ].map(csvEsc).join(','));
+      });
+      downloadTextFile(`rollcall_ledger_${STATE.ui.activeDate}.csv`, lines.join('\n'));
+      showToast(`法定点呼簿CSVを出力しました (${rows.length}行)`, 'success');
+    }
+
+    function submitDriverRollCallFromPwa(vehicleId) {
+      const v = getVehicle(vehicleId);
+      if (!v || v.ownership !== 'own') return;
+      const type = STATE.ui.pwaRollCallType === 'post' ? 'post' : 'pre';
+      const alcVal = Math.max(0, Number(STATE.ui.pwaRollCallAlcohol || 0));
+      const photoOn = Boolean(STATE.ui.pwaRollCallPhotoAttached);
+      const healthStatus = STATE.ui.pwaRollCallHealth || 'ok';
+      const healthNote = (STATE.ui.pwaRollCallHealthNote || '').trim();
+      const inspStatus = STATE.ui.pwaRollCallInspection || 'ok';
+      const inspNote = (STATE.ui.pwaRollCallInspectionNote || '').trim();
+      const licenseCarried = Boolean(STATE.ui.pwaRollCallLicense);
+      const postVehicleOk = Boolean(STATE.ui.pwaRollCallPostVehicleOk);
+      const postHandoverNote = (STATE.ui.pwaRollCallPostNote || '').trim();
+      const isAbnormal = alcVal > 0 || healthStatus === 'ng' || inspStatus === 'ng' || !licenseCarried;
+      const nowFull = formatNowTime();
+      const yymmdd = STATE.ui.activeDate.replace(/-/g, '').slice(2);
+      const trip = STATE.trips.find(t => t.vehicleId === v.id) || null;
+
+      let rc = getRollCallRecord(v.id, type);
+      if (!rc) {
+        rc = {
+          id: `RC-${yymmdd}-${v.id}-${type.toUpperCase()}`,
+          dateIso: STATE.ui.activeDate, vehicleId: v.id, tripId: trip ? trip.id : null,
+          depotId: v.depotId, driverName: v.driverName, type, instructions: '', auditLog: []
+        };
+        STATE.rollCalls = STATE.rollCalls || [];
+        STATE.rollCalls.push(rc);
+      }
+      rc.method = 'IT点呼';
+      rc.alcoholMgL = alcVal;
+      rc.alcoholDetected = alcVal > 0;
+      rc.alcoholPhoto = photoOn ? `測定器_${nowFull.slice(0,5).replace(':','')}.jpg (42KB)` : '';
+      rc.healthStatus = healthStatus;
+      rc.healthNote = healthNote;
+      rc.dailyInspectionStatus = inspStatus;
+      rc.dailyInspectionNote = inspNote;
+      rc.licenseCarried = licenseCarried;
+      rc.postVehicleOk = postVehicleOk;
+      rc.postHandoverNote = postHandoverNote;
+      rc.status = isAbnormal ? 'blocked' : 'submitted';
+      rc.submittedAt = nowFull;
+      rc.approvedAt = '';
+      rc.synced = STATE.ui.isOnline;
+      rc.auditLog = rc.auditLog || [];
+      rc.auditLog.unshift({
+        time: nowFull,
+        actor: v.driverName,
+        action: isAbnormal
+          ? `PWAから異常報告（${alcVal.toFixed(2)} mg/L / 点検:${ROLLCALL_INSP_LABELS[inspStatus]}）→運行停止アラート`
+          : `PWAから${ROLLCALL_TYPE_META[type].label}を申告（${alcVal.toFixed(2)} mg/L・承認待ち）`
+      });
+
+      enqueueOrSync({
+        type: 'rollcall',
+        label: `${v.id} ${ROLLCALL_TYPE_META[type].short}点呼申告 (${alcVal.toFixed(2)}mg/L${isAbnormal ? '・異常' : ''})`
+      });
+      renderAll();
+    }
+
     /* =====================================================================
      * SCREEN 3: ドライバーPWA (Offline Queue + Barcode Inspection + POD)
      * ===================================================================== */
@@ -6031,6 +6926,7 @@
           (vh.restLogs || []).forEach(rl => { rl.synced = true; });
         });
         (STATE.incidentReports || []).forEach(rep => { rep.synced = true; });
+        (STATE.rollCalls || []).forEach(rc => { rc.synced = true; });
         if (STATE.ui.offlineQueue.length > 0) {
           const count = STATE.ui.offlineQueue.length;
           STATE.ui.offlineQueue = [];
@@ -6181,6 +7077,9 @@
       const existingTs = s.timestamps?.[stepKey] || '';
       const existingReason = s.timestampMeta?.[stepKey]?.reason || '';
       const initialVal = existingTs ? existingTs.slice(0, 5) : nowHHMM;
+      const vehForRc = getVehicle(t.vehicleId);
+      const preRcSum = vehForRc ? getVehicleRollCallSummary(vehForRc) : null;
+      const showRcWarn = stepKey === 'departed_depot' && vehForRc && vehForRc.ownership === 'own' && preRcSum && preRcSum.status !== 'approved';
       openModal(`
         <div class="p-4 border-b border-[var(--border)] flex items-center justify-between gap-2">
           <h3 class="text-sm font-bold">作業打刻の確認・時刻訂正</h3>
@@ -6191,6 +7090,7 @@
             <div class="font-bold">${esc(o.id)} ${esc(o.store)} — 「${esc(st.label)}」</div>
             <div class="text-[var(--muted-foreground)]">${esc(formatDateJa(STATE.ui.activeDate))} ／ 予定時間枠 ${esc(o.twStart)}–${esc(o.twEnd)}</div>
             ${existingTs ? `<div class="px-2 py-1 rounded border tint-chart4 font-semibold tabular-nums">既存打刻: ${esc(existingTs)}（時刻を訂正して再登録できます）</div>` : ''}
+            ${showRcWarn ? `<div class="px-2.5 py-2 rounded border ${preRcSum.status==='blocked'?'tint-error':'tint-warning'} font-bold leading-snug">${preRcSum.status==='blocked'?'⛔ 乗務前点呼が「異常・運行停止」判定中です。運行管理者の確認が終わるまで出庫しないでください。':'⚠ 乗務前点呼が未承認です。出庫前に点呼承認を完了してください。'}</div>` : ''}
           </div>
 
           <div class="space-y-1.5">
@@ -6445,9 +7345,103 @@
                 ` : ''}
               </div>
 
-              <!-- Stop selector -->
-              ${trip.stops.length === 0 ? `
-                <div class="p-8 text-center text-xs text-[var(--muted-foreground)]">本日の割当ストップはまだありません。</div>
+              <!-- PWA Sub-tabs (Always visible so standby drivers can submit roll-call) -->
+              <div class="grid grid-cols-4 border-b border-[var(--border)] text-xs font-semibold">
+                <button onclick="STATE.ui.driverTab='rollcall'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='rollcall'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">0. 点呼</button>
+                <button onclick="STATE.ui.driverTab='status'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='status'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">1. 打刻</button>
+                <button onclick="STATE.ui.driverTab='inspect'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='inspect'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">2. 検品</button>
+                <button onclick="STATE.ui.driverTab='pod'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='pod'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">3. 受領</button>
+              </div>
+
+              ${STATE.ui.driverTab === 'rollcall' ? (() => {
+                if (v.ownership !== 'own') {
+                  return `<div class="p-5 min-h-[340px] text-xs space-y-3">
+                    <div class="rounded-lg border tint-muted p-4 space-y-1.5">
+                      <div class="font-bold text-[var(--foreground)]">協力会社（傭車）車両のため対象外</div>
+                      <p class="text-[var(--muted-foreground)] leading-relaxed">法定点呼・アルコールチェックの義務は実運送会社側にあるため、自社TMS上での点呼申告は不要です。</p>
+                    </div>
+                  </div>`;
+                }
+                const rcType = STATE.ui.pwaRollCallType === 'post' ? 'post' : 'pre';
+                const rc = getRollCallRecord(v.id, rcType);
+                const rcStatus = rc ? rc.status : 'pending_driver';
+                const rcMeta = ROLLCALL_STATUS_META[rcStatus] || ROLLCALL_STATUS_META.pending_driver;
+                return `<div class="p-3.5 space-y-3 min-h-[340px] text-xs">
+                  <div class="flex gap-1.5 bg-[var(--content)] p-1 rounded-lg border border-[var(--border)] font-semibold">
+                    <button type="button" onclick="STATE.ui.pwaRollCallType='pre'; renderAll();" class="flex-1 py-1.5 rounded ${rcType==='pre'?'bg-[var(--card)] shadow-sm text-[var(--primary)]':'text-[var(--muted-foreground)]'}">乗務前点呼</button>
+                    <button type="button" onclick="STATE.ui.pwaRollCallType='post'; renderAll();" class="flex-1 py-1.5 rounded ${rcType==='post'?'bg-[var(--card)] shadow-sm text-[var(--primary)]':'text-[var(--muted-foreground)]'}">乗務後点呼</button>
+                  </div>
+
+                  <div class="rounded-lg border p-3 space-y-1 ${rcMeta.cls}">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="font-bold">${esc(ROLLCALL_TYPE_META[rcType].label)}：${esc(rcMeta.label)}</span>
+                      ${rc && !rc.synced ? `<span class="px-1.5 py-0.5 rounded border tint-warning font-semibold">未同期</span>` : ''}
+                    </div>
+                    ${rc?.approvedAt ? `<div class="tabular-nums">承認 ${esc(rc.approvedAt.slice(0,5))} ／ ${esc((rc.managerName||'').split('（')[0])}</div>` : rc?.submittedAt ? `<div class="tabular-nums">申告済 ${esc(rc.submittedAt.slice(0,5))}（管理者の承認待ち）</div>` : `<div>出庫前に下の項目を申告してください。</div>`}
+                    ${rc?.instructions ? `<div class="pt-1 font-semibold">指示: ${esc(rc.instructions)}</div>` : ''}
+                  </div>
+
+                  <div class="rounded-lg border border-[var(--border)] bg-[var(--card)] p-3 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <span class="font-bold">アルコール測定値 (mg/L)</span>
+                      <div class="flex gap-1">
+                        <button type="button" onclick="STATE.ui.pwaRollCallAlcohol='0.00'; renderAll();" class="px-2 py-0.5 rounded border tint-success font-semibold">0.00</button>
+                        <button type="button" onclick="STATE.ui.pwaRollCallAlcohol='0.15'; renderAll();" class="px-2 py-0.5 rounded border tint-error font-semibold">0.15テスト</button>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <input type="number" step="0.01" min="0" max="2" value="${esc(STATE.ui.pwaRollCallAlcohol)}" oninput="STATE.ui.pwaRollCallAlcohol=this.value" class="w-24 px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)] font-mono font-bold tabular-nums"/>
+                      <button type="button" onclick="STATE.ui.pwaRollCallPhotoAttached=!STATE.ui.pwaRollCallPhotoAttached; renderAll();" class="flex-1 py-1.5 px-2 rounded border font-semibold ${STATE.ui.pwaRollCallPhotoAttached?'tint-primary':'border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]'}">
+                        ${STATE.ui.pwaRollCallPhotoAttached?'📷 測定器写真 添付済':'📷 測定器写真を添付'}
+                      </button>
+                    </div>
+
+                    <div class="space-y-1">
+                      <span class="font-bold block">健康・睡眠状態</span>
+                      <select onchange="STATE.ui.pwaRollCallHealth=this.value; renderAll();" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)] font-semibold">
+                        <option value="ok" ${STATE.ui.pwaRollCallHealth==='ok'?'selected':''}>良好</option>
+                        <option value="caution" ${STATE.ui.pwaRollCallHealth==='caution'?'selected':''}>やや疲労・経過観察</option>
+                        <option value="ng" ${STATE.ui.pwaRollCallHealth==='ng'?'selected':''}>体調不良（乗務不可）</option>
+                      </select>
+                      <input type="text" value="${esc(STATE.ui.pwaRollCallHealthNote)}" oninput="STATE.ui.pwaRollCallHealthNote=this.value" placeholder="睡眠時間・体調メモ" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/>
+                    </div>
+
+                    <div class="space-y-1">
+                      <span class="font-bold block">日常点検（灯火・タイヤ・冷凍機）</span>
+                      <div class="grid grid-cols-2 gap-1.5">
+                        <button type="button" onclick="STATE.ui.pwaRollCallInspection='ok'; renderAll();" class="py-1.5 rounded border font-semibold ${STATE.ui.pwaRollCallInspection==='ok'?'tint-success':'border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]'}">異常なし</button>
+                        <button type="button" onclick="STATE.ui.pwaRollCallInspection='ng'; renderAll();" class="py-1.5 rounded border font-semibold ${STATE.ui.pwaRollCallInspection==='ng'?'tint-error':'border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]'}">要確認・異常あり</button>
+                      </div>
+                      ${STATE.ui.pwaRollCallInspection==='ng' ? `<input type="text" value="${esc(STATE.ui.pwaRollCallInspectionNote)}" oninput="STATE.ui.pwaRollCallInspectionNote=this.value" placeholder="異常箇所を入力（例：左ライト球切れ）" class="w-full px-2.5 py-1.5 rounded border border-[var(--error)] bg-[var(--content)]"/>` : ''}
+                    </div>
+
+                    <label class="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                      <input type="checkbox" ${STATE.ui.pwaRollCallLicense?'checked':''} onchange="STATE.ui.pwaRollCallLicense=this.checked" class="w-4 h-4 accent-[var(--primary)]"/>
+                      <span>運転免許証を携帯している</span>
+                    </label>
+
+                    ${rcType === 'post' ? `
+                      <div class="pt-2 border-t border-[var(--border)] space-y-1.5">
+                        <label class="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                          <input type="checkbox" ${STATE.ui.pwaRollCallPostVehicleOk?'checked':''} onchange="STATE.ui.pwaRollCallPostVehicleOk=this.checked" class="w-4 h-4 accent-[var(--primary)]"/>
+                          <span>帰庫後 車両不具合なし</span>
+                        </label>
+                        <input type="text" value="${esc(STATE.ui.pwaRollCallPostNote)}" oninput="STATE.ui.pwaRollCallPostNote=this.value" placeholder="道路状況・引継ぎメモ" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/>
+                      </div>
+                    ` : ''}
+
+                    <button type="button" onclick="submitDriverRollCallFromPwa('${v.id}')" class="w-full py-2.5 rounded-lg font-bold hover:opacity-90" style="background:var(--primary); color:var(--primary-foreground);">
+                      ${esc(ROLLCALL_TYPE_META[rcType].label)}を申告送信${STATE.ui.isOnline?'':'（オフライン保存）'}
+                    </button>
+                  </div>
+
+                  <button type="button" onclick="navigate('rollcall')" class="w-full py-1.5 rounded border border-[var(--border)] bg-[var(--content)] text-[var(--primary)] font-semibold hover:border-[var(--primary)]">管理側の「点呼・アルコール管理」を開く →</button>
+                </div>`;
+              })() : trip.stops.length === 0 ? `
+                <div class="p-8 text-center text-xs text-[var(--muted-foreground)] space-y-3 min-h-[340px]">
+                  <div>本日の割当ストップはまだありません。</div>
+                  ${v.ownership === 'own' ? `<button type="button" onclick="STATE.ui.driverTab='rollcall'; renderAll();" class="px-3 py-2 rounded-lg border tint-primary font-semibold">0. 点呼タブで乗務前点呼を申告する</button>` : ''}
+                </div>
               ` : `
                 <div class="px-3.5 py-2 bg-[var(--content)] border-b border-[var(--border)] flex items-center gap-1.5 overflow-x-auto thin-scroll">
                   ${trip.stops.map((st, idx) => {
@@ -6473,15 +7467,16 @@
                   </div>
                 </div>
 
-                <!-- PWA Sub-tabs -->
-                <div class="grid grid-cols-3 border-b border-[var(--border)] text-xs font-semibold">
-                  <button onclick="STATE.ui.driverTab='status'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='status'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">1. 打刻・報告</button>
-                  <button onclick="STATE.ui.driverTab='inspect'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='inspect'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">2. 個口検品</button>
-                  <button onclick="STATE.ui.driverTab='pod'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='pod'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">3. 電子受領</button>
-                </div>
-
                 <div class="p-3.5 space-y-3 min-h-[340px]">
                   ${STATE.ui.driverTab === 'status' ? `
+                    ${v.ownership === 'own' ? (() => {
+                      const preSum = getVehicleRollCallSummary(v);
+                      if (preSum.status === 'approved') return '';
+                      return `<div class="rounded-lg border p-2.5 text-xs flex items-center justify-between gap-2 ${preSum.status==='blocked'?'tint-error':'tint-warning'}">
+                        <span class="font-bold leading-snug">${preSum.status==='blocked'?'⛔ 乗務前点呼：運行停止判定中':'⚠ 乗務前点呼が未承認です'}</span>
+                        <button type="button" onclick="STATE.ui.driverTab='rollcall'; renderAll();" class="px-2 py-1 rounded border bg-[var(--card)] border-[var(--border)] text-[var(--foreground)] font-semibold shrink-0">0. 点呼へ</button>
+                      </div>`;
+                    })() : ''}
                     <!-- Work Stamp Buttons with Recorded Timestamps -->
                     <div class="space-y-2">
                       ${STATUS_STEPS.map(st => {
@@ -7702,6 +8697,7 @@ csv_demo_261227_01,ORD-201,DEP-01,WMS連携テスト荷主,品川ベイテスト
           break;
         case 'drivers':     mc.innerHTML = renderDriversScreen(); break;
         case 'fleet':       mc.innerHTML = renderFleetMap(); break;
+        case 'rollcall':    mc.innerHTML = renderRollCallScreen(); break;
         case 'driver':      mc.innerHTML = renderDriverPwa(); attachSignaturePad(); break;
         case 'partner':     mc.innerHTML = renderPartnerPortal(); break;
         case 'pnl':         mc.innerHTML = renderPnLAnalytics(); break;
@@ -7728,6 +8724,7 @@ csv_demo_261227_01,ORD-201,DEP-01,WMS連携テスト荷主,品川ベイテスト
       else if (el.id === 'assignSearchInput') updateAssignSearch(el.value, el.selectionStart);
       else if (el.id === 'orderSearchInput') updateOrderSearch(el.value, el.selectionStart);
       else if (el.id === 'driverSearchInput') updateDriverSearch(el.value, el.selectionStart);
+      else if (el.id === 'rollCallSearchInput') updateRollCallSearch(el.value, el.selectionStart);
     });
 
     renderAll();
