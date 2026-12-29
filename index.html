@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LogiPulse TMS — 3PL輸配送・配車・動態管理 デザインプロトタイプ</title>
   <script src="./tailwindcss.min.js"></script>
-  <style id="standalone-light-root">
+<style id="standalone-light-root">
   :root {
       --background: #f8fafc;
       --content: #f1f5f9;
@@ -35,7 +35,7 @@
       --chart-6: #9333ea;
     }
   </style>
-          <style>
+                              <style>
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -93,6 +93,73 @@
       background-color: var(--card);
       box-shadow: 0 20px 45px -18px color-mix(in srgb, var(--foreground) 25%, transparent);
       overflow: hidden;
+    }
+    .pwa-nav-tray {
+      background-color: color-mix(in srgb, var(--foreground) 5%, var(--content));
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .pwa-nav-btn {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: stretch;
+      gap: 6px;
+      min-height: 56px;
+      padding: 7px 6px 6px;
+      border-radius: 12px;
+      cursor: pointer;
+      user-select: none;
+      text-align: left;
+      transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+    }
+    .pwa-nav-label {
+      font-size: 12px;
+      font-weight: 800;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      width: 100%;
+    }
+    .pwa-nav-badge {
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 9999px;
+      border-width: 1px;
+      border-style: solid;
+      flex-shrink: 0;
+    }
+    .pwa-nav-btn-idle {
+      background-color: var(--card);
+      color: var(--foreground);
+      border: 1.5px solid color-mix(in srgb, var(--foreground) 18%, var(--border));
+      box-shadow: 0 2px 0 color-mix(in srgb, var(--foreground) 12%, var(--border)), 0 1px 3px color-mix(in srgb, var(--foreground) 8%, transparent);
+    }
+    .pwa-nav-btn-idle:hover {
+      border-color: var(--primary);
+      background-color: color-mix(in srgb, var(--primary) 6%, var(--card));
+    }
+    .pwa-nav-btn-idle:active {
+      transform: translateY(1px) scale(0.97);
+      box-shadow: 0 0 0 transparent;
+    }
+    .pwa-nav-btn-active {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border: 1.5px solid var(--primary);
+      box-shadow: 0 4px 10px -2px color-mix(in srgb, var(--primary) 45%, transparent), inset 0 1px 0 color-mix(in srgb, #ffffff 28%, transparent);
+      transform: translateY(-1px);
+    }
+    .pwa-nav-btn-active:active {
+      transform: translateY(0) scale(0.98);
+    }
+    .pwa-nav-btn:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
     }
     .thin-scroll::-webkit-scrollbar { height: 7px; width: 7px; }
     .thin-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted-foreground) 35%, transparent); border-radius: 999px; }
@@ -8432,12 +8499,114 @@
               </div>
 
               <!-- PWA Sub-tabs (Always visible so standby drivers can submit roll-call) -->
-              <div class="grid grid-cols-4 border-b border-[var(--border)] text-xs font-semibold">
-                <button onclick="STATE.ui.driverTab='rollcall'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='rollcall'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">0. 点呼</button>
-                <button onclick="STATE.ui.driverTab='status'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='status'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">1. 打刻</button>
-                <button onclick="STATE.ui.driverTab='inspect'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='inspect'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">2. 検品</button>
-                <button onclick="STATE.ui.driverTab='pod'; renderAll();" class="py-2.5 border-b-2 ${STATE.ui.driverTab==='pod'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">3. 受領</button>
-              </div>
+              ${(() => {
+                const rollCallBadge = (() => {
+                  if (v.ownership !== 'own') {
+                    return { text: '外', tone: 'muted', title: '協力会社車両（点呼対象外）' };
+                  }
+                  const preSum = getVehicleRollCallSummary(v);
+                  if (preSum.status === 'approved') return { text: '✓', tone: 'success', title: '乗務前点呼 承認済' };
+                  if (preSum.status === 'blocked') return { text: '!', tone: 'error', title: '乗務前点呼 運行停止判定中' };
+                  if (preSum.status === 'pending_manager') return { text: '待', tone: 'primary', title: '管理者承認待ち' };
+                  return { text: '未', tone: 'warning', title: '乗務前点呼 未申告' };
+                })();
+                const statusBadge = (() => {
+                  if (trip.stops.length === 0) return { text: '–', tone: 'muted', title: '割当ストップなし' };
+                  const deliveredCnt = trip.stops.filter(s => s.status === 'delivered').length;
+                  if (deliveredCnt === trip.stops.length) return { text: '✓', tone: 'success', title: '全納品先 打刻完了' };
+                  if (deliveredCnt > 0 || (stop && stop.timestamps && Object.keys(stop.timestamps).length > 0)) {
+                    return { text: `${deliveredCnt}/${trip.stops.length}`, tone: 'primary', title: `作業打刻進行中 (${deliveredCnt}/${trip.stops.length}件完了)` };
+                  }
+                  return { text: '未', tone: 'warning', title: '未打刻' };
+                })();
+                const inspectBadge = (() => {
+                  if (!order || !order.packages || order.packages.length === 0) {
+                    return { text: '–', tone: 'muted', title: '検品対象なし' };
+                  }
+                  const donePkg = order.packages.filter(p => STATE.ui.inspectMode === 'loading' ? p.loaded : p.delivered).length;
+                  if (donePkg === order.packages.length) return { text: '✓', tone: 'success', title: '検品完了' };
+                  if (donePkg > 0) return { text: `${donePkg}/${order.packages.length}`, tone: 'primary', title: `検品中 (${donePkg}/${order.packages.length})` };
+                  return { text: '未', tone: 'warning', title: '未検品' };
+                })();
+                const podBadge = (() => {
+                  if (!order) return { text: '–', tone: 'muted', title: '対象オーダなし' };
+                  if (order.pod?.signed || stop?.status === 'delivered') {
+                    return { text: '✓', tone: 'success', title: '電子受領(POD)完了' };
+                  }
+                  return { text: '未', tone: 'warning', title: '電子受領 未完了' };
+                })();
+                const tabs = [
+                  {
+                    key: 'rollcall',
+                    label: '0. 点呼',
+                    badge: rollCallBadge,
+                    icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>`
+                  },
+                  {
+                    key: 'status',
+                    label: '1. 打刻',
+                    badge: statusBadge,
+                    icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`
+                  },
+                  {
+                    key: 'inspect',
+                    label: '2. 検品',
+                    badge: inspectBadge,
+                    icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="8" x2="7" y2="16"/><line x1="11" y1="8" x2="11" y2="16"/><line x1="14" y1="8" x2="14" y2="16"/><line x1="17" y1="8" x2="17" y2="16"/></svg>`
+                  },
+                  {
+                    key: 'pod',
+                    label: '3. 受領',
+                    badge: podBadge,
+                    icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>`
+                  }
+                ];
+                const idleToneMap = {
+                  success: 'tint-success',
+                  warning: 'tint-warning',
+                  error: 'tint-error',
+                  primary: 'tint-primary',
+                  muted: 'tint-muted'
+                };
+                const activeTab = tabs.find(t => t.key === STATE.ui.driverTab) || tabs[1];
+                return `
+                  <div class="pwa-nav-tray px-2.5 py-2.5 space-y-1.5">
+                    <div class="flex flex-wrap items-center justify-between gap-1 px-0.5">
+                      <span class="font-bold text-[var(--muted-foreground)]">作業メニュー（タップして切替）</span>
+                      <span class="font-bold text-[var(--primary)]">表示中: ${esc(activeTab.label)}</span>
+                    </div>
+                    <div class="grid grid-cols-4 gap-1.5" role="tablist" aria-label="ドライバー作業メニュー">
+                      ${tabs.map(t => {
+                        const isActive = STATE.ui.driverTab === t.key;
+                        let badgeCls = '';
+                        let badgeStyle = '';
+                        if (!isActive) {
+                          badgeCls = idleToneMap[t.badge.tone] || 'tint-muted';
+                        } else if (t.badge.tone === 'error') {
+                          badgeStyle = 'style="background:var(--card); color:var(--error); border-color:var(--error);"';
+                        } else if (t.badge.tone === 'warning') {
+                          badgeStyle = 'style="background:var(--card); color:var(--warning); border-color:var(--warning);"';
+                        } else if (t.badge.tone === 'success') {
+                          badgeStyle = 'style="background:var(--card); color:var(--success); border-color:var(--success);"';
+                        } else {
+                          badgeStyle = 'style="background:color-mix(in srgb, #ffffff 22%, transparent); color:var(--primary-foreground); border-color:color-mix(in srgb, #ffffff 42%, transparent);"';
+                        }
+                        return `
+                          <button type="button" role="tab" aria-selected="${isActive ? 'true' : 'false'}" title="${esc(t.badge.title)}"
+                            onclick="STATE.ui.driverTab='${t.key}'; renderAll();"
+                            class="pwa-nav-btn ${isActive ? 'pwa-nav-btn-active' : 'pwa-nav-btn-idle'}">
+                            <div class="flex items-center justify-between gap-1 w-full">
+                              <span class="inline-flex items-center justify-center shrink-0" style="color:${isActive ? 'var(--primary-foreground)' : 'var(--primary)'};">${t.icon}</span>
+                              <span class="pwa-nav-badge rounded-full tabular-nums ${badgeCls}" ${badgeStyle}>${esc(t.badge.text)}</span>
+                            </div>
+                            <div class="pwa-nav-label">${esc(t.label)}</div>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                `;
+              })()}
 
               ${STATE.ui.driverTab === 'rollcall' ? (() => {
                 if (v.ownership !== 'own') {
