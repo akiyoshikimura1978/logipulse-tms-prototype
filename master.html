@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LogiPulse TMS — マスタ管理プロトタイプ</title>
   <script src="./tailwindcss.min.js"></script>
-  <style id="standalone-light-root">
+<style id="standalone-light-root">
   :root {
       --background: #f8fafc;
       --content: #f1f5f9;
@@ -35,7 +35,7 @@
       --chart-6: #9333ea;
     }
   </style>
-    <style>
+      <style>
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -293,8 +293,14 @@
       frozen:  { label: 'フローズン', detail: 'フローズン(冷凍)', cls: 'tint-chart3', colorKey: 'chart3' }
     };
 
+    const BERTH_DIRECTION_META = {
+      outbound: { label: '出荷（積込）', short: '出荷専用', cls: 'tint-primary' },
+      inbound:  { label: '入荷（荷下ろし）', short: '入荷専用', cls: 'tint-chart4' },
+      both:     { label: '出入荷兼用', short: '出入荷兼用', cls: 'tint-muted' }
+    };
+
     const MASTER_SCREENS = [
-      { id: 'depots',   group: 'A. 拠点・取引先マスタ', label: '拠点マスタ',           sub: '営業所・物流センターの基本情報・稼働時間・地図座標・外部WMS拠点コード', icon: '<path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/>' },
+      { id: 'depots',   group: 'A. 拠点・取引先マスタ', label: '拠点マスタ',           sub: '営業所・物流センターの基本情報・バース台帳（出荷/入荷・温度帯・車格・受付ゲートQR）・WMS拠点コード', icon: '<path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/>' },
       { id: 'shippers', group: 'A. 拠点・取引先マスタ', label: '荷主・納品先マスタ',   sub: '荷主契約・ERP請求先コード・納品先の指定時間枠・車格/PG制限・WMS店舗コード', icon: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M21 10c0 4.5-4.5 8-4.5 8s-4.5-3.5-4.5-8a4.5 4.5 0 0 1 9 0Z"/>' },
       { id: 'partners', group: 'A. 拠点・取引先マスタ', label: '協力会社マスタ',       sub: '傭車先の契約区分・支払サイト・ERP仕入先コード・ポータル利用状態', icon: '<rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M12 6h.01"/><path d="M12 10h.01"/><path d="M12 14h.01"/><path d="M16 10h.01"/><path d="M16 14h.01"/><path d="M8 10h.01"/><path d="M8 14h.01"/>' },
       { id: 'vehicles', group: 'B. 車両・ドライバー・コース', label: '車両マスタ',     sub: '車両スペック・温度帯（2層式含む）・PG有無・3軸積載上限・車検満了・原価基準', icon: '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>' },
@@ -393,6 +399,48 @@
         { id: 'DEP-07', region: '中部', name: '静岡清水デポ', short: '静岡', area: '静岡県静岡市清水区', address: '静岡県静岡市清水区袖師町1420', phone: '054-366-7702', openTime: '05:30', closeTime: '21:00', wmsCode: 'WMS-CHB-SHZ', erpDeptCode: 'ERP-D302', x: 264, y: 352, effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-17' },
         { id: 'DEP-08', region: '東北', name: '盛岡北新物流拠点', short: '盛岡北', area: '岩手県盛岡市', address: '岩手県盛岡市北飯岡4-12-1', phone: '019-611-8808', openTime: '06:00', closeTime: '20:00', wmsCode: 'WMS-THK-MRK', erpDeptCode: 'ERP-D203', x: 524, y: 38, effectiveFrom: '2027-01-15', effectiveTo: '', active: true, updatedAt: '2026-12-26' },
         { id: 'DEP-00', region: '関東', name: '旧大井ふ頭倉庫', short: '旧大井', area: '東京都品川区', address: '東京都品川区八潮3-3-1', phone: '03-5700-0099', openTime: '06:00', closeTime: '19:00', wmsCode: 'WMS-OLD-OOI', erpDeptCode: 'ERP-D000', x: 396, y: 308, effectiveFrom: '2024-04-01', effectiveTo: '2026-03-31', active: false, updatedAt: '2026-03-31' }
+      ];
+
+      const berths = [
+        // DEP-01 平和島 (6 active + 1 ended)
+        { id: 'BRH-HEI-01', depotId: 'DEP-01', code: 'B-01', name: 'チルド低温ドック1', direction: 'outbound', temps: ['chilled'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-HEI-A', note: '冷蔵シェルター直結・標準出荷バース', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-20' },
+        { id: 'BRH-HEI-02', depotId: 'DEP-01', code: 'B-02', name: 'チルド・冷凍兼用2', direction: 'both', temps: ['chilled','frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '21:00', slotMin: 45, gateQr: 'GATE-HEI-A', note: '2層式車両対応・低温エアカーテン', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-20' },
+        { id: 'BRH-HEI-03', depotId: 'DEP-01', code: 'B-03', name: '冷凍大型シェルター3', direction: 'both', temps: ['frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '21:00', slotMin: 60, gateQr: 'GATE-HEI-B', note: '10t幹線入荷・冷凍出荷兼用', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-19' },
+        { id: 'BRH-HEI-04', depotId: 'DEP-01', code: 'B-04', name: 'ドライ・PGドック4', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:00', slotMin: 45, gateQr: 'GATE-HEI-B', note: 'カゴ車出荷優先', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-18' },
+        { id: 'BRH-HEI-05', depotId: 'DEP-01', code: 'B-05', name: '大型入荷専用ドック5', direction: 'inbound', temps: ['dry','chilled'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '22:00', slotMin: 60, gateQr: 'GATE-HEI-B', note: 'メーカー幹線・市場入荷専用', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-21' },
+        { id: 'BRH-HEI-06', depotId: 'DEP-01', code: 'B-06', name: '2t小型・緊急予備6', direction: 'both', temps: ['dry','chilled'], maxTon: 2, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '20:00', slotMin: 30, gateQr: 'GATE-HEI-A', note: '飛込・2t小口対応', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-22' },
+        { id: 'BRH-HEI-00', depotId: 'DEP-01', code: 'B-00', name: '旧仮設荷捌きバース', direction: 'outbound', temps: ['dry'], maxTon: 2, hasLeveler: false, hasPG: false, openTime: '07:00', closeTime: '18:00', slotMin: 30, gateQr: 'GATE-HEI-OLD', note: '工事完了により廃止済', effectiveFrom: '2024-04-01', effectiveTo: '2026-03-31', active: false, updatedAt: '2026-03-31' },
+        // DEP-02 川口 (4)
+        { id: 'BRH-KAW-01', depotId: 'DEP-02', code: 'B-01', name: '常温出荷ドック1', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '05:00', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-KAW-1', note: 'ドライ・日用品中心', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', active: true, updatedAt: '2026-12-18' },
+        { id: 'BRH-KAW-02', depotId: 'DEP-02', code: 'B-02', name: 'チルド・冷凍ドック2', direction: 'both', temps: ['chilled','frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:00', closeTime: '21:00', slotMin: 45, gateQr: 'GATE-KAW-1', note: '低温3温度対応', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', active: true, updatedAt: '2026-12-18' },
+        { id: 'BRH-KAW-03', depotId: 'DEP-02', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry','chilled','frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '21:00', slotMin: 60, gateQr: 'GATE-KAW-2', note: '北関東幹線入荷', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', active: true, updatedAt: '2026-12-18' },
+        { id: 'BRH-KAW-04', depotId: 'DEP-02', code: 'B-04', name: '小型予備ドック4', direction: 'both', temps: ['dry','chilled'], maxTon: 2, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:30', slotMin: 30, gateQr: 'GATE-KAW-2', note: '2t飛込・再配達対応', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', active: true, updatedAt: '2026-12-18' },
+        // DEP-03 船橋 (4)
+        { id: 'BRH-FUN-01', depotId: 'DEP-03', code: 'B-01', name: '湾岸チルド出荷1', direction: 'outbound', temps: ['chilled','frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:30', slotMin: 45, gateQr: 'GATE-FUN-1', note: '低温出荷主軸', effectiveFrom: '2026-06-01', effectiveTo: '', active: true, updatedAt: '2026-12-22' },
+        { id: 'BRH-FUN-02', depotId: 'DEP-03', code: 'B-02', name: 'ドライ出荷2', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-FUN-1', note: '常磐・房総方面', effectiveFrom: '2026-06-01', effectiveTo: '', active: true, updatedAt: '2026-12-22' },
+        { id: 'BRH-FUN-03', depotId: 'DEP-03', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry','chilled','frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '21:30', slotMin: 60, gateQr: 'GATE-FUN-2', note: '港湾・幹線入荷専用', effectiveFrom: '2026-06-01', effectiveTo: '', active: true, updatedAt: '2026-12-22' },
+        { id: 'BRH-FUN-04', depotId: 'DEP-03', code: 'B-04', name: '小型兼用予備4', direction: 'both', temps: ['dry','chilled'], maxTon: 2, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '20:00', slotMin: 30, gateQr: 'GATE-FUN-2', note: '2t小口・緊急対応', effectiveFrom: '2026-06-01', effectiveTo: '', active: true, updatedAt: '2026-12-22' },
+        // DEP-04 仙台港 (4)
+        { id: 'BRH-SND-01', depotId: 'DEP-04', code: 'B-01', name: '仙台チルド・冷凍1', direction: 'outbound', temps: ['chilled','frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:00', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-SND-1', note: '防寒シャッター付', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-21' },
+        { id: 'BRH-SND-02', depotId: 'DEP-04', code: 'B-02', name: '東北3温度兼用2', direction: 'both', temps: ['dry','chilled','frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:30', slotMin: 45, gateQr: 'GATE-SND-1', note: '山形・石巻便対応', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-21' },
+        { id: 'BRH-SND-03', depotId: 'DEP-04', code: 'B-03', name: '大型幹線入荷3', direction: 'inbound', temps: ['dry','chilled','frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:00', closeTime: '21:00', slotMin: 60, gateQr: 'GATE-SND-2', note: '関東〜東北幹線受入', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-21' },
+        { id: 'BRH-SND-04', depotId: 'DEP-04', code: 'B-04', name: 'ドライ・小型予備4', direction: 'both', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:30', slotMin: 30, gateQr: 'GATE-SND-2', note: '市街地小口・飛込', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-21' },
+        // DEP-05 郡山 (3)
+        { id: 'BRH-KOR-01', depotId: 'DEP-05', code: 'B-01', name: '郡山低温出荷1', direction: 'both', temps: ['chilled','frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-KOR-1', note: '福島・会津便', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-19' },
+        { id: 'BRH-KOR-02', depotId: 'DEP-05', code: 'B-02', name: 'ドライ出荷2', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:30', slotMin: 45, gateQr: 'GATE-KOR-1', note: 'ドラッグストア向け', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-19' },
+        { id: 'BRH-KOR-03', depotId: 'DEP-05', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry','chilled'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '20:30', slotMin: 60, gateQr: 'GATE-KOR-2', note: '東北道幹線入荷', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-19' },
+        // DEP-06 名古屋小牧 (4)
+        { id: 'BRH-NGO-01', depotId: 'DEP-06', code: 'B-01', name: '小牧チルド出荷1', direction: 'outbound', temps: ['chilled'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:00', closeTime: '21:00', slotMin: 45, gateQr: 'GATE-NGO-1', note: '東海3県スーパー便', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-23' },
+        { id: 'BRH-NGO-02', depotId: 'DEP-06', code: 'B-02', name: '冷凍・2層式兼用2', direction: 'both', temps: ['chilled','frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:00', closeTime: '21:00', slotMin: 45, gateQr: 'GATE-NGO-1', note: '低温ドック', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-23' },
+        { id: 'BRH-NGO-03', depotId: 'DEP-06', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry','chilled','frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:00', closeTime: '22:00', slotMin: 60, gateQr: 'GATE-NGO-2', note: '中京・関西幹線入荷', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-23' },
+        { id: 'BRH-NGO-04', depotId: 'DEP-06', code: 'B-04', name: 'ドライ・小型予備4', direction: 'both', temps: ['dry','chilled'], maxTon: 2, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '20:00', slotMin: 30, gateQr: 'GATE-NGO-2', note: '名駅小口・予備', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-23' },
+        // DEP-07 静岡清水 (3)
+        { id: 'BRH-SHZ-01', depotId: 'DEP-07', code: 'B-01', name: '清水冷凍・チルド1', direction: 'both', temps: ['chilled','frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:30', slotMin: 45, gateQr: 'GATE-SHZ-1', note: '水産・低温ドック', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-17' },
+        { id: 'BRH-SHZ-02', depotId: 'DEP-07', code: 'B-02', name: 'ドライ出荷2', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:30', slotMin: 45, gateQr: 'GATE-SHZ-1', note: '静岡・浜松・沼津', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-17' },
+        { id: 'BRH-SHZ-03', depotId: 'DEP-07', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry','chilled','frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '21:00', slotMin: 60, gateQr: 'GATE-SHZ-2', note: '東名幹線受入専用', effectiveFrom: '2026-04-01', effectiveTo: '', active: true, updatedAt: '2026-12-17' },
+        // DEP-08 盛岡北新拠点 (2 future)
+        { id: 'BRH-MRK-01', depotId: 'DEP-08', code: 'B-01', name: '盛岡北 低温出荷1', direction: 'both', temps: ['chilled','frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '06:00', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-MRK-1', note: '2027年1月開設予定（凍結防止扉付）', effectiveFrom: '2027-01-10', effectiveTo: '', active: true, updatedAt: '2026-12-26' },
+        { id: 'BRH-MRK-02', depotId: 'DEP-08', code: 'B-02', name: '盛岡北 大型入荷2', direction: 'inbound', temps: ['dry','chilled'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '06:00', closeTime: '20:00', slotMin: 60, gateQr: 'GATE-MRK-1', note: '仙台〜盛岡幹線受入予定', effectiveFrom: '2027-01-10', effectiveTo: '', active: true, updatedAt: '2026-12-26' }
       ];
 
       const billingTariffs = [
@@ -764,7 +812,7 @@
       ];
 
       return {
-        depots, shippers, locations, partners, vehicles, drivers, courses, billingTariffs, payoutTariffs, auditLogs,
+        depots, berths, shippers, locations, partners, vehicles, drivers, courses, billingTariffs, payoutTariffs, auditLogs,
         ui: {
           currentScreen: 'depots',
           depotFilter: 'ALL',
@@ -772,6 +820,9 @@
           refDate: TODAY_ISO,
           periodFilter: 'all',
           searchQuery: '',
+          depotTab: 'depots',
+          berthDirFilter: 'all',
+          berthTempFilter: 'all',
           shipperTab: 'shippers',
           locationShipperFilter: 'ALL',
           locationTempFilter: 'all',
@@ -812,6 +863,7 @@
 
     /* ---------- Lookup Helpers ---------- */
     function getDepot(id) { return STATE.depots.find(d => d.id === id); }
+    function getBerth(id) { return STATE.berths.find(b => b.id === id); }
     function getShipper(id) { return STATE.shippers.find(s => s.id === id); }
     function getLocation(id) { return STATE.locations.find(l => l.id === id); }
     function getPartner(id) { return STATE.partners.find(p => p.id === id); }
@@ -1052,7 +1104,7 @@
 
     function handleHeaderCreate() {
       switch (STATE.ui.currentScreen) {
-        case 'depots':   openDepotModal(); break;
+        case 'depots':   STATE.ui.depotTab === 'berths' ? openBerthMasterModal() : openDepotModal(); break;
         case 'shippers': STATE.ui.shipperTab === 'locations' ? openLocationModal() : openShipperModal(); break;
         case 'partners': openPartnerModal(); break;
         case 'vehicles': openVehicleModal(); break;
@@ -1084,7 +1136,11 @@
     function exportCurrentMasterCsv() {
       const scr = STATE.ui.currentScreen;
       const ymd = TODAY_ISO.replace(/-/g, '');
-      if (scr === 'depots') {
+      if (scr === 'depots' && STATE.ui.depotTab === 'berths') {
+        downloadCsv(`master_berths_${ymd}.csv`,
+          ['id', 'depotId', 'code', 'name', 'direction', 'temps', 'maxTon', 'hasLeveler', 'hasPG', 'openTime', 'closeTime', 'slotMin', 'gateQr', 'effectiveFrom', 'effectiveTo', 'active'],
+          STATE.berths.filter(b => matchesStatus(b) && matchesDepot(b.depotId) && matchesPeriod(b)).map(b => [b.id, b.depotId, b.code, b.name, BERTH_DIRECTION_META[b.direction]?.short || b.direction, b.temps.map(t => TEMP_META[t]?.label || t).join('/'), `${b.maxTon}t`, b.hasLeveler ? '有' : '無', b.hasPG ? '有' : '無', b.openTime, b.closeTime, b.slotMin, b.gateQr, b.effectiveFrom || '', b.effectiveTo || '', b.active ? '有効' : '無効']));
+      } else if (scr === 'depots') {
         downloadCsv(`master_depots_${ymd}.csv`,
           ['id', 'name', 'short', 'area', 'address', 'phone', 'openTime', 'closeTime', 'wmsCode', 'erpDeptCode', 'effectiveFrom', 'effectiveTo', 'active'],
           STATE.depots.filter(d => matchesStatus(d) && matchesPeriod(d)).map(d => [d.id, d.name, d.short, d.area, d.address, d.phone, d.openTime, d.closeTime, d.wmsCode, d.erpDeptCode, d.effectiveFrom || '', d.effectiveTo || '', d.active ? '有効' : '無効']));
@@ -1132,7 +1188,7 @@
 
     /* ---------- Nav Badge & Chrome ---------- */
     function getNavBadge(screenId) {
-      if (screenId === 'depots')   return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums border tint-muted">${STATE.depots.filter(d => d.active).length}</span>`;
+      if (screenId === 'depots')   return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums border tint-muted">${STATE.depots.filter(d => d.active).length}/${STATE.berths.filter(b => b.active).length}</span>`;
       if (screenId === 'shippers') return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums border tint-muted">${STATE.shippers.filter(s => s.active).length}/${STATE.locations.filter(l => l.active).length}</span>`;
       if (screenId === 'partners') return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums border tint-muted">${STATE.partners.filter(p => p.active).length}</span>`;
       if (screenId === 'vehicles') {
@@ -1183,7 +1239,7 @@
       if (sf) sf.value = STATE.ui.statusFilter;
 
       const createLabelMap = {
-        depots: '＋ 拠点登録',
+        depots: STATE.ui.depotTab === 'berths' ? '＋ バース登録' : '＋ 拠点登録',
         shippers: STATE.ui.shipperTab === 'locations' ? '＋ 納品先登録' : '＋ 荷主登録',
         partners: '＋ 協力会社登録',
         vehicles: '＋ 車両登録',
@@ -1308,98 +1364,229 @@
      * SCREEN 1: 拠点（営業所・デポ）マスタ
      * ===================================================================== */
     function renderDepotsScreen() {
+      const tab = STATE.ui.depotTab || 'depots';
       const activeDepots = STATE.depots.filter(d => d.active);
+      const activeBerths = STATE.berths.filter(b => b.active && matchesDepot(b.depotId) && matchesPeriod(b));
+      const outB = activeBerths.filter(b => b.direction === 'outbound').length;
+      const inB = activeBerths.filter(b => b.direction === 'inbound').length;
+      const bothB = activeBerths.filter(b => b.direction === 'both').length;
       const wmsDone = activeDepots.filter(d => (d.wmsCode || '').trim().length > 0).length;
       const wmsPct = activeDepots.length ? Math.round((wmsDone / activeDepots.length) * 100) : 0;
 
-      const rows = STATE.depots.filter(d =>
-        matchesStatus(d) &&
-        matchesDepot(d.id) &&
-        matchesPeriod(d) &&
-        matchesQuery([d.id, d.region || '', d.name, d.short, d.area, d.address, d.wmsCode, d.erpDeptCode])
-      );
+      const tabsHtml = `
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]">
+          <div class="flex gap-1 overflow-x-auto whitespace-nowrap">
+            <button onclick="STATE.ui.depotTab='depots'; STATE.ui.searchQuery=''; renderAll();"
+              class="px-4 py-2.5 text-xs font-bold border-b-2 transition ${tab==='depots'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}">
+              拠点一覧 (${STATE.depots.filter(d => matchesStatus(d) && matchesDepot(d.id) && matchesPeriod(d)).length})
+            </button>
+            <button onclick="STATE.ui.depotTab='berths'; STATE.ui.searchQuery=''; renderAll();"
+              class="px-4 py-2.5 text-xs font-bold border-b-2 transition ${tab==='berths'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}">
+              バース台帳・設備設定 (${STATE.berths.filter(b => matchesStatus(b) && matchesDepot(b.depotId) && matchesPeriod(b)).length})
+            </button>
+          </div>
+          <div class="pb-1.5 flex gap-2">
+            <button onclick="openDepotModal()" class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] text-xs font-semibold">＋ 拠点登録</button>
+            <button onclick="openBerthMasterModal()" class="px-2.5 py-1.5 rounded-md text-xs font-bold" style="background:var(--primary); color:var(--primary-foreground);">＋ バース登録</button>
+          </div>
+        </div>
+      `;
+
+      let bodyHtml = '';
+      if (tab === 'depots') {
+        const rows = STATE.depots.filter(d =>
+          matchesStatus(d) &&
+          matchesDepot(d.id) &&
+          matchesPeriod(d) &&
+          matchesQuery([d.id, d.region || '', d.name, d.short, d.area, d.address, d.wmsCode, d.erpDeptCode])
+        );
+        bodyHtml = `
+          <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+            <div class="p-4 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2.5">
+              <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+                <input id="masterSearchInput" type="text" value="${esc(STATE.ui.searchQuery)}" oninput="updateSearchQuery(this.value, this.selectionStart, event)"
+                  placeholder="拠点ID・名称・住所・WMSコードで検索..."
+                  class="w-full max-w-sm px-3 py-1.5 text-xs rounded-md border border-[var(--border)] bg-[var(--content)] focus:outline-none focus:border-[var(--primary)]" />
+                <span class="text-xs text-[var(--muted-foreground)] tabular-nums">${rows.length}件表示</span>
+              </div>
+              <button onclick="openDepotModal()" class="px-3 py-1.5 rounded-md text-xs font-bold" style="background:var(--primary); color:var(--primary-foreground);">＋ 新規拠点を追加</button>
+            </div>
+            <div class="overflow-x-auto thin-scroll">
+              <table class="w-full text-xs border-collapse">
+                <thead>
+                  <tr class="text-left text-[var(--muted-foreground)] bg-[var(--content)] border-b border-[var(--border)]">
+                    <th class="py-2.5 px-4 font-semibold whitespace-nowrap">拠点ID / 略称</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">拠点名・住所</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">稼働時間 / 電話</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">WMS / ERPコード</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap text-right">紐付件数 / バース</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">地図座標</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">適用期間 (From〜To)</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">状態</th>
+                    <th class="py-2.5 px-4 font-semibold whitespace-nowrap text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border)]">
+                  ${rows.length === 0 ? `<tr><td colspan="9" class="py-10 text-center text-[var(--muted-foreground)]">条件に一致する拠点がありません</td></tr>` : rows.map(d => {
+                    const vCnt = STATE.vehicles.filter(v => v.depotId === d.id && v.active).length;
+                    const cCnt = STATE.courses.filter(c => c.depotId === d.id && c.active).length;
+                    const bCnt = STATE.berths.filter(b => b.depotId === d.id && b.active).length;
+                    return `
+                      <tr class="surface-hover">
+                        <td class="py-3 px-4 whitespace-nowrap">
+                          <div class="font-mono font-bold text-[var(--primary)]">${esc(d.id)}</div>
+                          <div class="flex items-center gap-1 mt-0.5">
+                            <span class="px-1.5 py-0.5 rounded border tint-primary font-semibold">${esc(d.region || '関東')}</span>
+                            <span class="px-1.5 py-0.5 rounded border tint-muted font-medium">${esc(d.short)}</span>
+                          </div>
+                        </td>
+                        <td class="py-3 px-3 min-w-[200px]">
+                          <div class="font-bold text-[var(--foreground)]">${esc(d.name)}</div>
+                          <div class="text-[var(--muted-foreground)] mt-0.5">${esc(d.address)}</div>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap tabular-nums">
+                          <div class="font-semibold">${esc(d.openTime)}–${esc(d.closeTime)}</div>
+                          <div class="text-[var(--muted-foreground)]">${esc(d.phone || '-')}</div>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap font-mono">
+                          <div>WMS: <span class="font-semibold">${esc(d.wmsCode || '未設定')}</span></div>
+                          <div class="text-[var(--muted-foreground)]">ERP: ${esc(d.erpDeptCode || '未設定')}</div>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap text-right tabular-nums">
+                          <div>車両 <strong>${vCnt}</strong> / コース <strong>${cCnt}</strong></div>
+                          <button type="button" onclick="STATE.ui.depotFilter='${esc(d.id)}'; STATE.ui.depotTab='berths'; renderAll();" class="mt-0.5 px-1.5 py-0.5 rounded border tint-primary font-semibold hover:opacity-85">バース ${bCnt}基 →</button>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap font-mono tabular-nums text-[var(--muted-foreground)]">(${esc(d.x)}, ${esc(d.y)})</td>
+                        <td class="py-3 px-3 whitespace-nowrap">${renderPeriodCell(d)}</td>
+                        <td class="py-3 px-3 whitespace-nowrap">${statusBadge(d.active)}</td>
+                        <td class="py-3 px-4 whitespace-nowrap text-right">
+                          <div class="inline-flex items-center gap-1.5">
+                            <button onclick="openDepotModal('${esc(d.id)}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-semibold hover:border-[var(--primary)]">編集</button>
+                            <button onclick="duplicateDepot('${esc(d.id)}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">複製</button>
+                            <button onclick="toggleDepotActive('${esc(d.id)}')" class="px-2 py-1 rounded border ${d.active ? 'border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--warning)]' : 'tint-success'} font-medium">${d.active ? '無効化' : '有効化'}</button>
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        `;
+      } else {
+        const dirF = STATE.ui.berthDirFilter || 'all';
+        const tmpF = STATE.ui.berthTempFilter || 'all';
+        const bRows = STATE.berths.filter(b =>
+          matchesStatus(b) &&
+          matchesDepot(b.depotId) &&
+          matchesPeriod(b) &&
+          (dirF === 'all' || b.direction === dirF) &&
+          (tmpF === 'all' || b.temps.includes(tmpF)) &&
+          matchesQuery([b.id, b.code, b.name, getDepot(b.depotId)?.name || '', b.gateQr || '', b.note || ''])
+        );
+        bodyHtml = `
+          <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+            <div class="p-4 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+                <input id="masterSearchInput" type="text" value="${esc(STATE.ui.searchQuery)}" oninput="updateSearchQuery(this.value, this.selectionStart, event)"
+                  placeholder="バースID・番号・名称・ゲートQRで検索..."
+                  class="w-full max-w-xs px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] focus:outline-none focus:border-[var(--primary)]" />
+                <select onchange="STATE.ui.berthDirFilter=this.value; renderAll();" class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-semibold">
+                  <option value="all" ${dirF==='all'?'selected':''}>全用途</option>
+                  <option value="outbound" ${dirF==='outbound'?'selected':''}>出荷専用</option>
+                  <option value="inbound" ${dirF==='inbound'?'selected':''}>入荷専用</option>
+                  <option value="both" ${dirF==='both'?'selected':''}>出入荷兼用</option>
+                </select>
+                <select onchange="STATE.ui.berthTempFilter=this.value; renderAll();" class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-semibold">
+                  <option value="all" ${tmpF==='all'?'selected':''}>全温度帯</option>
+                  <option value="dry" ${tmpF==='dry'?'selected':''}>ドライ</option>
+                  <option value="chilled" ${tmpF==='chilled'?'selected':''}>チルド</option>
+                  <option value="frozen" ${tmpF==='frozen'?'selected':''}>フローズン</option>
+                </select>
+                <span class="text-[var(--muted-foreground)] tabular-nums">${bRows.length}件表示</span>
+              </div>
+              <button onclick="openBerthMasterModal()" class="px-3 py-1.5 rounded-md font-bold" style="background:var(--primary); color:var(--primary-foreground);">＋ 新規バースを追加</button>
+            </div>
+            <div class="overflow-x-auto thin-scroll">
+              <table class="w-full text-xs border-collapse">
+                <thead>
+                  <tr class="text-left text-[var(--muted-foreground)] bg-[var(--content)] border-b border-[var(--border)]">
+                    <th class="py-2.5 px-4 font-semibold whitespace-nowrap">バースID / 番号</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">所属拠点</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">名称・用途</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">対応温度帯</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">最大車格・設備</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">稼働時間・枠長 / ゲートQR</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">適用期間 (From〜To)</th>
+                    <th class="py-2.5 px-3 font-semibold whitespace-nowrap">状態</th>
+                    <th class="py-2.5 px-4 font-semibold whitespace-nowrap text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border)]">
+                  ${bRows.length === 0 ? `<tr><td colspan="9" class="py-10 text-center text-[var(--muted-foreground)]">条件に一致するバースがありません</td></tr>` : bRows.map(b => {
+                    const dep = getDepot(b.depotId);
+                    const dm = BERTH_DIRECTION_META[b.direction] || BERTH_DIRECTION_META.both;
+                    return `
+                      <tr class="surface-hover">
+                        <td class="py-3 px-4 whitespace-nowrap">
+                          <div class="font-mono font-bold text-[var(--primary)]">${esc(b.id)}</div>
+                          <span class="inline-block mt-0.5 px-1.5 py-0.5 rounded border tint-muted font-mono font-bold">${esc(b.code)}</span>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap">
+                          <div class="font-bold">${esc(dep ? dep.short : b.depotId)}</div>
+                          <div class="text-[var(--muted-foreground)]">${esc(dep ? dep.region : '')}</div>
+                        </td>
+                        <td class="py-3 px-3 min-w-[180px]">
+                          <div class="font-bold">${esc(b.name)}</div>
+                          <div class="mt-0.5 flex flex-wrap items-center gap-1">
+                            <span class="px-1.5 py-0.5 rounded border font-semibold ${dm.cls}">${esc(dm.short)}</span>
+                            ${b.note ? `<span class="text-[var(--muted-foreground)] truncate max-w-[160px]">${esc(b.note)}</span>` : ''}
+                          </div>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap">
+                          <div class="flex flex-wrap gap-1">${b.temps.map(t => `<span class="px-1.5 py-0.5 rounded border font-semibold ${TEMP_META[t]?.cls || 'tint-muted'}">${TEMP_META[t]?.label || t}</span>`).join('')}</div>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap">
+                          <div class="font-bold">最大 ${b.maxTon}t</div>
+                          <div class="flex gap-1 mt-0.5">
+                            ${b.hasLeveler ? `<span class="px-1.5 py-0.5 rounded border tint-muted">レベラー</span>` : ''}
+                            ${b.hasPG ? `<span class="px-1.5 py-0.5 rounded border tint-muted">PG対応</span>` : ''}
+                            ${!b.hasLeveler && !b.hasPG ? `<span class="text-[var(--muted-foreground)]">標準</span>` : ''}
+                          </div>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap tabular-nums">
+                          <div class="font-semibold">${esc(b.openTime)}–${esc(b.closeTime)}（${b.slotMin}分枠）</div>
+                          <div class="font-mono text-[var(--muted-foreground)]">QR: ${esc(b.gateQr || '未設定')}</div>
+                        </td>
+                        <td class="py-3 px-3 whitespace-nowrap">${renderPeriodCell(b)}</td>
+                        <td class="py-3 px-3 whitespace-nowrap">${statusBadge(b.active)}</td>
+                        <td class="py-3 px-4 whitespace-nowrap text-right">
+                          <div class="inline-flex items-center gap-1.5">
+                            <button onclick="openBerthMasterModal('${esc(b.id)}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-semibold hover:border-[var(--primary)]">編集</button>
+                            <button onclick="duplicateBerthMaster('${esc(b.id)}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">複製</button>
+                            <button onclick="toggleBerthMasterActive('${esc(b.id)}')" class="px-2 py-1 rounded border ${b.active ? 'border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--warning)]' : 'tint-success'} font-medium">${b.active ? '無効化' : '有効化'}</button>
+                          </div>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        `;
+      }
 
       return `
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
           ${renderKpiCard('有効拠点数', `${activeDepots.length} 拠点`, `全登録 ${STATE.depots.length} 拠点`, 'text-[var(--primary)]')}
+          ${renderKpiCard('有効バース数', `${activeBerths.length} 基`, `出荷${outB} / 入荷${inB} / 兼用${bothB}`, 'text-[var(--primary)]')}
           ${renderKpiCard('所属車両数', `${STATE.vehicles.filter(v => v.active).length} 台`, `自社 ${STATE.vehicles.filter(v => v.active && v.ownership==='own').length} / 傭車 ${STATE.vehicles.filter(v => v.active && v.ownership==='partner').length}`)}
-          ${renderKpiCard('登録定期コース数', `${STATE.courses.filter(c => c.active).length} コース`, `納品先 ${STATE.locations.filter(l => l.active).length} 店舗`)}
           ${renderKpiCard('WMS拠点コード設定率', `${wmsPct}%`, `${wmsDone} / ${activeDepots.length} 拠点設定済`, wmsPct === 100 ? 'text-[var(--success)]' : 'text-[var(--warning)]')}
         </div>
-
-        <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
-          <div class="p-4 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2.5">
-            <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
-              <input id="masterSearchInput" type="text" value="${esc(STATE.ui.searchQuery)}" oninput="updateSearchQuery(this.value, this.selectionStart, event)"
-                placeholder="拠点ID・名称・住所・WMSコードで検索..."
-                class="w-full max-w-sm px-3 py-1.5 text-xs rounded-md border border-[var(--border)] bg-[var(--content)] focus:outline-none focus:border-[var(--primary)]" />
-              <span class="text-xs text-[var(--muted-foreground)] tabular-nums">${rows.length}件表示</span>
-            </div>
-            <button onclick="openDepotModal()" class="px-3 py-1.5 rounded-md text-xs font-bold" style="background:var(--primary); color:var(--primary-foreground);">＋ 新規拠点を追加</button>
-          </div>
-
-          <div class="overflow-x-auto thin-scroll">
-            <table class="w-full text-xs border-collapse">
-              <thead>
-                <tr class="text-left text-[var(--muted-foreground)] bg-[var(--content)] border-b border-[var(--border)]">
-                  <th class="py-2.5 px-4 font-semibold whitespace-nowrap">拠点ID / 略称</th>
-                  <th class="py-2.5 px-3 font-semibold whitespace-nowrap">拠点名・住所</th>
-                  <th class="py-2.5 px-3 font-semibold whitespace-nowrap">稼働時間 / 電話</th>
-                  <th class="py-2.5 px-3 font-semibold whitespace-nowrap">WMS / ERPコード</th>
-                  <th class="py-2.5 px-3 font-semibold whitespace-nowrap text-right">紐付件数</th>
-                  <th class="py-2.5 px-3 font-semibold whitespace-nowrap">地図座標</th>
-                  <th class="py-2.5 px-3 font-semibold whitespace-nowrap">適用期間 (From〜To)</th>
-                  <th class="py-2.5 px-3 font-semibold whitespace-nowrap">状態</th>
-                  <th class="py-2.5 px-4 font-semibold whitespace-nowrap text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-[var(--border)]">
-                ${rows.length === 0 ? `<tr><td colspan="9" class="py-10 text-center text-[var(--muted-foreground)]">条件に一致する拠点がありません</td></tr>` : rows.map(d => {
-                  const vCnt = STATE.vehicles.filter(v => v.depotId === d.id && v.active).length;
-                  const cCnt = STATE.courses.filter(c => c.depotId === d.id && c.active).length;
-                  const lCnt = STATE.locations.filter(l => l.depotId === d.id && l.active).length;
-                  return `
-                    <tr class="surface-hover">
-                      <td class="py-3 px-4 whitespace-nowrap">
-                        <div class="font-mono font-bold text-[var(--primary)]">${esc(d.id)}</div>
-                        <div class="flex items-center gap-1 mt-0.5">
-                          <span class="px-1.5 py-0.5 rounded border tint-primary font-semibold">${esc(d.region || '関東')}</span>
-                          <span class="px-1.5 py-0.5 rounded border tint-muted font-medium">${esc(d.short)}</span>
-                        </div>
-                      </td>
-                      <td class="py-3 px-3 min-w-[200px]">
-                        <div class="font-bold text-[var(--foreground)]">${esc(d.name)}</div>
-                        <div class="text-[var(--muted-foreground)] mt-0.5">${esc(d.address)}</div>
-                      </td>
-                      <td class="py-3 px-3 whitespace-nowrap tabular-nums">
-                        <div class="font-semibold">${esc(d.openTime)}–${esc(d.closeTime)}</div>
-                        <div class="text-[var(--muted-foreground)]">${esc(d.phone || '-')}</div>
-                      </td>
-                      <td class="py-3 px-3 whitespace-nowrap font-mono">
-                        <div>WMS: <span class="font-semibold">${esc(d.wmsCode || '未設定')}</span></div>
-                        <div class="text-[var(--muted-foreground)]">ERP: ${esc(d.erpDeptCode || '未設定')}</div>
-                      </td>
-                      <td class="py-3 px-3 whitespace-nowrap text-right tabular-nums">
-                        <div>車両 <strong>${vCnt}</strong> / コース <strong>${cCnt}</strong></div>
-                        <div class="text-[var(--muted-foreground)]">納品先 ${lCnt}</div>
-                      </td>
-                      <td class="py-3 px-3 whitespace-nowrap font-mono tabular-nums text-[var(--muted-foreground)]">(${esc(d.x)}, ${esc(d.y)})</td>
-                      <td class="py-3 px-3 whitespace-nowrap">${renderPeriodCell(d)}</td>
-                      <td class="py-3 px-3 whitespace-nowrap">${statusBadge(d.active)}</td>
-                      <td class="py-3 px-4 whitespace-nowrap text-right">
-                        <div class="inline-flex items-center gap-1.5">
-                          <button onclick="openDepotModal('${esc(d.id)}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-semibold hover:border-[var(--primary)]">編集</button>
-                          <button onclick="duplicateDepot('${esc(d.id)}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--content)] font-medium hover:border-[var(--primary)]">複製</button>
-                          <button onclick="toggleDepotActive('${esc(d.id)}')" class="px-2 py-1 rounded border ${d.active ? 'border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--warning)]' : 'tint-success'} font-medium">${d.active ? '無効化' : '有効化'}</button>
-                        </div>
-                      </td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        </section>
+        ${tabsHtml}
+        ${bodyHtml}
       `;
     }
 
@@ -1549,6 +1736,170 @@
       d.updatedAt = TODAY_ISO;
       addAuditLog('拠点マスタ', d.active ? '有効化' : '無効化', d.id, `${d.name} を${d.active ? '有効' : '無効'}に変更`);
       showToast(`${d.name} を${d.active ? '有効化' : '無効化（区分フィルタで確認可）'}しました`, d.active ? 'success' : 'warning');
+      renderAll();
+    }
+
+    function openBerthMasterModal(id = null) {
+      const existing = id ? getBerth(id) : null;
+      const defDep = existing ? existing.depotId : (STATE.ui.depotFilter.startsWith('DEP-') ? STATE.ui.depotFilter : 'DEP-01');
+      const defId = existing ? existing.id : `BRH-${nextCode('B', STATE.berths, 3).slice(1)}`;
+      const defTemps = existing ? existing.temps : ['chilled'];
+      openModal(`
+        <div class="px-5 py-4 border-b border-[var(--border)] flex items-center justify-between shrink-0">
+          <h3 class="text-sm font-bold">${existing ? `バース台帳編集：${esc(existing.id)}` : 'バース台帳 新規登録'}</h3>
+          <button onclick="closeModal()" class="p-1.5 rounded-md border border-[var(--border)] text-xs">✕</button>
+        </div>
+        <div class="p-5 space-y-3 text-xs overflow-y-auto thin-scroll">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label class="space-y-1">
+              <span class="font-bold">バースID <span class="text-[var(--error)]">*</span></span>
+              <input id="brhId" type="text" value="${esc(defId)}" ${existing ? 'readonly' : ''} class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-mono font-semibold" />
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold">所属拠点</span>
+              <select id="brhDepot" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)]">
+                ${STATE.depots.map(d => `<option value="${d.id}" ${d.id===defDep?'selected':''}>${esc(d.short)} (${esc(d.id)})</option>`).join('')}
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold">バース番号 <span class="text-[var(--error)]">*</span></span>
+              <input id="brhCode" type="text" value="${esc(existing?.code || 'B-07')}" placeholder="例：B-07" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-mono font-bold" />
+            </label>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label class="space-y-1 sm:col-span-2">
+              <span class="font-bold">バース名称 <span class="text-[var(--error)]">*</span></span>
+              <input id="brhName" type="text" value="${esc(existing?.name || '')}" placeholder="例：チルド・冷凍増設ドック7" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)]" />
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold">用途区分</span>
+              <select id="brhDir" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)]">
+                <option value="outbound" ${(existing?.direction||'both')==='outbound'?'selected':''}>出荷専用（積込）</option>
+                <option value="inbound" ${(existing?.direction||'both')==='inbound'?'selected':''}>入荷専用（荷下ろし）</option>
+                <option value="both" ${(existing?.direction||'both')==='both'?'selected':''}>出入荷兼用</option>
+              </select>
+            </label>
+          </div>
+          <div class="space-y-1">
+            <span class="font-bold block">対応温度帯（1つ以上選択）</span>
+            <div class="flex flex-wrap gap-3 pt-1">
+              ${['dry','chilled','frozen'].map(t => `
+                <label class="inline-flex items-center gap-1.5 cursor-pointer font-semibold">
+                  <input id="brhTmp_${t}" type="checkbox" ${defTemps.includes(t)?'checked':''} class="w-4 h-4" />
+                  <span>${TEMP_META[t].label}</span>
+                </label>
+              `).join('')}
+            </div>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <label class="space-y-1">
+              <span class="font-bold">最大車格</span>
+              <select id="brhTon" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)]">
+                <option value="2" ${(existing?.maxTon||4)==2?'selected':''}>2t</option>
+                <option value="4" ${(existing?.maxTon||4)==4?'selected':''}>4t</option>
+                <option value="10" ${(existing?.maxTon||4)==10?'selected':''}>10t大型</option>
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold">稼働開始</span>
+              <input id="brhOpen" type="time" value="${esc(existing?.openTime || '05:30')}" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] tabular-nums" />
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold">稼働終了</span>
+              <input id="brhClose" type="time" value="${esc(existing?.closeTime || '21:00')}" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] tabular-nums" />
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold">予約枠長(分)</span>
+              <select id="brhSlot" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] tabular-nums">
+                ${[30,45,60].map(m => `<option value="${m}" ${(existing?.slotMin||45)==m?'selected':''}>${m}分</option>`).join('')}
+              </select>
+            </label>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label class="space-y-1">
+              <span class="font-bold">受付ゲートQR ID</span>
+              <input id="brhGateQr" type="text" value="${esc(existing?.gateQr || 'GATE-NEW-1')}" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] font-mono" />
+            </label>
+            <div class="flex items-end gap-4 pb-1.5">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer font-semibold"><input id="brhLeveler" type="checkbox" ${existing?.hasLeveler?'checked':''}/><span>ドックレベラー</span></label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer font-semibold"><input id="brhPG" type="checkbox" ${(existing ? existing.hasPG : true)?'checked':''}/><span>PG対応</span></label>
+            </div>
+          </div>
+          <label class="space-y-1 block">
+            <span class="font-bold">設備・運用メモ</span>
+            <input id="brhNote" type="text" value="${esc(existing?.note || '')}" placeholder="例：低温エアカーテン付・大型バック誘導注意" class="w-full px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)]" />
+          </label>
+          ${renderPeriodFieldsHtml('brh', existing)}
+          <label class="inline-flex items-center gap-2 pt-1 font-medium cursor-pointer">
+            <input id="brhActive" type="checkbox" ${existing ? (existing.active ? 'checked' : '') : 'checked'} />
+            <span>このバースを有効にする</span>
+          </label>
+        </div>
+        ${modalFooter(`saveBerthMasterModal(${existing ? `'${esc(existing.id)}'` : 'null'})`, existing ? '変更を保存' : 'バースを登録')}
+      `, 'max-w-2xl');
+    }
+
+    function saveBerthMasterModal(existingId) {
+      const id = (document.getElementById('brhId')?.value || '').trim().toUpperCase();
+      const depotId = document.getElementById('brhDepot')?.value || 'DEP-01';
+      const code = (document.getElementById('brhCode')?.value || '').trim().toUpperCase();
+      const name = (document.getElementById('brhName')?.value || '').trim();
+      const temps = ['dry','chilled','frozen'].filter(t => document.getElementById(`brhTmp_${t}`)?.checked);
+      if (!id || !code || !name) { showToast('バースID・番号・名称は必須です', 'warning'); return; }
+      if (!temps.length) { showToast('対応温度帯を1つ以上選択してください', 'warning'); return; }
+      if (!existingId && STATE.berths.some(b => b.id === id)) { showToast(`バースID「${id}」は既に存在します`, 'error'); return; }
+      const period = readAndValidatePeriod('brh');
+      if (!period) return;
+      const rec = {
+        id, depotId, code, name,
+        direction: document.getElementById('brhDir')?.value || 'both',
+        temps,
+        maxTon: Number(document.getElementById('brhTon')?.value || 4),
+        hasLeveler: Boolean(document.getElementById('brhLeveler')?.checked),
+        hasPG: Boolean(document.getElementById('brhPG')?.checked),
+        openTime: document.getElementById('brhOpen')?.value || '05:30',
+        closeTime: document.getElementById('brhClose')?.value || '21:00',
+        slotMin: Number(document.getElementById('brhSlot')?.value || 45),
+        gateQr: (document.getElementById('brhGateQr')?.value || '').trim(),
+        note: (document.getElementById('brhNote')?.value || '').trim(),
+        effectiveFrom: period.effectiveFrom,
+        effectiveTo: period.effectiveTo,
+        active: Boolean(document.getElementById('brhActive')?.checked),
+        updatedAt: TODAY_ISO
+      };
+      const pTxt = `（適用期間: ${period.effectiveFrom}〜${period.effectiveTo || '無期限'}）`;
+      if (existingId) {
+        const idx = STATE.berths.findIndex(b => b.id === existingId);
+        if (idx >= 0) STATE.berths[idx] = rec;
+        addAuditLog('拠点・バースマスタ', '編集', rec.id, `${rec.code} ${rec.name} を更新${pTxt}`);
+        showToast(`バース「${rec.code} ${rec.name}」を更新しました`, 'success');
+      } else {
+        STATE.berths.push(rec);
+        STATE.ui.depotTab = 'berths';
+        addAuditLog('拠点・バースマスタ', '新規', rec.id, `${rec.depotId} ${rec.code} ${rec.name} を新規登録${pTxt}`);
+        showToast(`バース「${rec.id} ${rec.name}」を登録しました`, 'success');
+      }
+      closeModal();
+      renderAll();
+    }
+
+    function duplicateBerthMaster(id) {
+      const src = getBerth(id);
+      if (!src) return;
+      const newId = `BRH-CPY-${String(STATE.berths.length + 1).padStart(2, '0')}`;
+      STATE.berths.push({ ...src, id: newId, code: `${src.code}B`, name: `${src.name}（コピー）`, temps: [...src.temps], updatedAt: TODAY_ISO });
+      addAuditLog('拠点・バースマスタ', '複製', newId, `${id} を複製して作成`);
+      showToast(`${newId} として複製しました`, 'info');
+      renderAll();
+    }
+
+    function toggleBerthMasterActive(id) {
+      const b = getBerth(id);
+      if (!b) return;
+      b.active = !b.active;
+      b.updatedAt = TODAY_ISO;
+      addAuditLog('拠点・バースマスタ', b.active ? '有効化' : '無効化', b.id, `${b.code} ${b.name} を${b.active ? '有効' : '無効'}に変更`);
+      showToast(`${b.code} ${b.name} を${b.active ? '有効化' : '無効化'}しました`, b.active ? 'success' : 'warning');
       renderAll();
     }
 

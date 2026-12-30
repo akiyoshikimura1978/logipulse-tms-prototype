@@ -35,7 +35,7 @@
       --chart-6: #9333ea;
     }
   </style>
-                              <style>
+                                    <style>
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -251,6 +251,30 @@
       color: var(--foreground);
       pointer-events: none;
     }
+    .berth-stage { font-size: 12px; }
+    .berth-gantt-grid {
+      background-image: linear-gradient(to right, var(--border) 1px, transparent 1px);
+      background-size: calc(100% / 12.5) 100%;
+    }
+    .berth-bar {
+      position: absolute;
+      top: 6px;
+      bottom: 6px;
+      border-radius: 7px;
+      border-width: 1.5px;
+      border-style: solid;
+      padding: 2px 6px;
+      font-size: 12px;
+      line-height: 1.15;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      text-align: left;
+      transition: transform 0.1s ease, box-shadow 0.12s ease;
+    }
+    .berth-bar:hover { transform: translateY(-1px); box-shadow: 0 3px 8px color-mix(in srgb, var(--foreground) 14%, transparent); z-index: 4; }
     @media print {
       #sidebar, #sidebarBackdrop, header, #toastHost, #modalHost, .no-print { display: none !important; }
       body { background: #ffffff !important; color: #0f172a !important; }
@@ -290,7 +314,7 @@
             <span class="px-1.5 py-0.5 rounded tint-primary border font-semibold">MVP v0</span>
           </div>
           <p class="mt-1 text-[var(--muted-foreground)] leading-relaxed">
-            全12画面が同一データで連動します（法定点呼・デジタル運行指示書を含む）。ジオフェンス・IoT温度監視・車載テレマティクスはMVP対象外です。
+            全13画面が同一データで連動します（法定点呼・デジタル運行指示書・バース管理を含む）。ジオフェンス・IoT温度監視・車載テレマティクスはMVP対象外です。
           </p>
         </div>
         <div class="flex items-center gap-1.5">
@@ -350,6 +374,7 @@
               <select id="roleSwitcher" onchange="switchRolePreview(this.value)" class="text-xs font-semibold rounded-md px-2 py-1.5 border tint-primary focus:outline-none">
                 <option value="admin">管理者・配車担当</option>
                 <option value="manager">運行管理者（点呼執行）</option>
+                <option value="warehouse">倉庫・バース担当</option>
                 <option value="driver">ドライバーPWA</option>
                 <option value="partner">協力会社ポータル</option>
                 <option value="public">公開トラッキング</option>
@@ -1006,6 +1031,310 @@
       });
     }
 
+    /* =====================================================================
+     * Berth Management (案2フルセット: 出荷積込 + 入荷荷下ろし + 受付QRコード)
+     * ===================================================================== */
+    const BERTH_DIRECTION_META = {
+      outbound: { label: '出荷（積込）', short: '出荷', cls: 'tint-primary' },
+      inbound:  { label: '入荷（荷下ろし）', short: '入荷', cls: 'tint-chart4' },
+      both:     { label: '出入荷兼用', short: '兼用', cls: 'tint-muted' }
+    };
+
+    const BERTH_RES_STATUS_META = {
+      reserved:  { label: '予約済', short: '予約済', cls: 'tint-muted' },
+      waiting:   { label: '構内待機（受付済）', short: '構内待機', cls: 'tint-warning' },
+      called:    { label: '呼出中（接車待ち）', short: '呼出中', cls: 'tint-primary' },
+      docked:    { label: '接車・荷役中', short: '荷役中', cls: 'tint-chart2' },
+      completed: { label: '完了・退場済', short: '完了', cls: 'tint-success' }
+    };
+
+    const DEPOT_BERTHS = [
+      // DEP-01 平和島 (6)
+      { id: 'BRH-HEI-01', depotId: 'DEP-01', code: 'B-01', name: 'チルド低温ドック1', direction: 'outbound', temps: ['chilled'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-HEI-A', note: '冷蔵シェルター直結・標準出荷バース' },
+      { id: 'BRH-HEI-02', depotId: 'DEP-01', code: 'B-02', name: 'チルド・冷凍兼用2', direction: 'both', temps: ['chilled', 'frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '21:00', slotMin: 45, gateQr: 'GATE-HEI-A', note: '2層式車両対応・低温エアカーテン' },
+      { id: 'BRH-HEI-03', depotId: 'DEP-01', code: 'B-03', name: '冷凍大型シェルター3', direction: 'both', temps: ['frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '21:00', slotMin: 60, gateQr: 'GATE-HEI-B', note: '10t幹線入荷・冷凍出荷兼用' },
+      { id: 'BRH-HEI-04', depotId: 'DEP-01', code: 'B-04', name: 'ドライ・PGドック4', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:00', slotMin: 45, gateQr: 'GATE-HEI-B', note: 'カゴ車出荷優先' },
+      { id: 'BRH-HEI-05', depotId: 'DEP-01', code: 'B-05', name: '大型入荷専用ドック5', direction: 'inbound', temps: ['dry', 'chilled'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '22:00', slotMin: 60, gateQr: 'GATE-HEI-B', note: 'メーカー幹線・市場入荷専用' },
+      { id: 'BRH-HEI-06', depotId: 'DEP-01', code: 'B-06', name: '2t小型・緊急予備6', direction: 'both', temps: ['dry', 'chilled'], maxTon: 2, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '20:00', slotMin: 30, gateQr: 'GATE-HEI-A', note: '飛込・2t小口対応' },
+      // DEP-02 川口 (4)
+      { id: 'BRH-KAW-01', depotId: 'DEP-02', code: 'B-01', name: '常温出荷ドック1', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '05:00', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-KAW-1', note: 'ドライ・日用品中心' },
+      { id: 'BRH-KAW-02', depotId: 'DEP-02', code: 'B-02', name: 'チルド・冷凍ドック2', direction: 'both', temps: ['chilled', 'frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:00', closeTime: '21:00', slotMin: 45, gateQr: 'GATE-KAW-1', note: '低温3温度対応' },
+      { id: 'BRH-KAW-03', depotId: 'DEP-02', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry', 'chilled', 'frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '21:00', slotMin: 60, gateQr: 'GATE-KAW-2', note: '北関東幹線入荷' },
+      { id: 'BRH-KAW-04', depotId: 'DEP-02', code: 'B-04', name: '小型予備ドック4', direction: 'both', temps: ['dry', 'chilled'], maxTon: 2, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:30', slotMin: 30, gateQr: 'GATE-KAW-2', note: '2t飛込・再配達対応' },
+      // DEP-03 船橋 (4)
+      { id: 'BRH-FUN-01', depotId: 'DEP-03', code: 'B-01', name: '湾岸チルド出荷1', direction: 'outbound', temps: ['chilled', 'frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:30', slotMin: 45, gateQr: 'GATE-FUN-1', note: '低温出荷主軸' },
+      { id: 'BRH-FUN-02', depotId: 'DEP-03', code: 'B-02', name: 'ドライ出荷2', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-FUN-1', note: '常磐・房総方面' },
+      { id: 'BRH-FUN-03', depotId: 'DEP-03', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry', 'chilled', 'frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '21:30', slotMin: 60, gateQr: 'GATE-FUN-2', note: '港湾・幹線入荷専用' },
+      { id: 'BRH-FUN-04', depotId: 'DEP-03', code: 'B-04', name: '小型兼用予備4', direction: 'both', temps: ['dry', 'chilled'], maxTon: 2, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '20:00', slotMin: 30, gateQr: 'GATE-FUN-2', note: '2t小口・緊急対応' },
+      // DEP-04 仙台港 (4)
+      { id: 'BRH-SND-01', depotId: 'DEP-04', code: 'B-01', name: '仙台チルド・冷凍1', direction: 'outbound', temps: ['chilled', 'frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:00', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-SND-1', note: '防寒シャッター付' },
+      { id: 'BRH-SND-02', depotId: 'DEP-04', code: 'B-02', name: '東北3温度兼用2', direction: 'both', temps: ['dry', 'chilled', 'frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:30', slotMin: 45, gateQr: 'GATE-SND-1', note: '山形・石巻便対応' },
+      { id: 'BRH-SND-03', depotId: 'DEP-04', code: 'B-03', name: '大型幹線入荷3', direction: 'inbound', temps: ['dry', 'chilled', 'frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:00', closeTime: '21:00', slotMin: 60, gateQr: 'GATE-SND-2', note: '関東〜東北幹線受入' },
+      { id: 'BRH-SND-04', depotId: 'DEP-04', code: 'B-04', name: 'ドライ・小型予備4', direction: 'both', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:30', slotMin: 30, gateQr: 'GATE-SND-2', note: '市街地小口・飛込' },
+      // DEP-05 郡山 (3)
+      { id: 'BRH-KOR-01', depotId: 'DEP-05', code: 'B-01', name: '郡山低温出荷1', direction: 'both', temps: ['chilled', 'frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:00', slotMin: 45, gateQr: 'GATE-KOR-1', note: '福島・会津便' },
+      { id: 'BRH-KOR-02', depotId: 'DEP-05', code: 'B-02', name: 'ドライ出荷2', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:30', slotMin: 45, gateQr: 'GATE-KOR-1', note: 'ドラッグストア向け' },
+      { id: 'BRH-KOR-03', depotId: 'DEP-05', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry', 'chilled'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '20:30', slotMin: 60, gateQr: 'GATE-KOR-2', note: '東北道幹線入荷' },
+      // DEP-06 名古屋小牧 (4)
+      { id: 'BRH-NGO-01', depotId: 'DEP-06', code: 'B-01', name: '小牧チルド出荷1', direction: 'outbound', temps: ['chilled'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:00', closeTime: '21:00', slotMin: 45, gateQr: 'GATE-NGO-1', note: '東海3県スーパー便' },
+      { id: 'BRH-NGO-02', depotId: 'DEP-06', code: 'B-02', name: '冷凍・2層式兼用2', direction: 'both', temps: ['chilled', 'frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:00', closeTime: '21:00', slotMin: 45, gateQr: 'GATE-NGO-1', note: '低温ドック' },
+      { id: 'BRH-NGO-03', depotId: 'DEP-06', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry', 'chilled', 'frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:00', closeTime: '22:00', slotMin: 60, gateQr: 'GATE-NGO-2', note: '中京・関西幹線入荷' },
+      { id: 'BRH-NGO-04', depotId: 'DEP-06', code: 'B-04', name: 'ドライ・小型予備4', direction: 'both', temps: ['dry', 'chilled'], maxTon: 2, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '20:00', slotMin: 30, gateQr: 'GATE-NGO-2', note: '名駅小口・予備' },
+      // DEP-07 静岡清水 (3)
+      { id: 'BRH-SHZ-01', depotId: 'DEP-07', code: 'B-01', name: '清水冷凍・チルド1', direction: 'both', temps: ['chilled', 'frozen'], maxTon: 4, hasLeveler: true, hasPG: true, openTime: '05:30', closeTime: '20:30', slotMin: 45, gateQr: 'GATE-SHZ-1', note: '水産・低温ドック' },
+      { id: 'BRH-SHZ-02', depotId: 'DEP-07', code: 'B-02', name: 'ドライ出荷2', direction: 'outbound', temps: ['dry'], maxTon: 4, hasLeveler: false, hasPG: true, openTime: '06:00', closeTime: '19:30', slotMin: 45, gateQr: 'GATE-SHZ-1', note: '静岡・浜松・沼津' },
+      { id: 'BRH-SHZ-03', depotId: 'DEP-07', code: 'B-03', name: '大型入荷ドック3', direction: 'inbound', temps: ['dry', 'chilled', 'frozen'], maxTon: 10, hasLeveler: true, hasPG: false, openTime: '05:30', closeTime: '21:00', slotMin: 60, gateQr: 'GATE-SHZ-2', note: '東名幹線受入専用' }
+    ];
+
+    function getBerthById(id) { return DEPOT_BERTHS.find(b => b.id === id) || null; }
+    function getDepotBerths(depotId) { return DEPOT_BERTHS.filter(b => b.depotId === depotId); }
+
+    function pickBestBerthFor(depotId, direction, temp, classTon) {
+      const list = getDepotBerths(depotId);
+      if (!list.length) return null;
+      const scored = list.map(b => {
+        let sc = 0;
+        if (b.direction === direction) sc += 4;
+        else if (b.direction === 'both') sc += 3;
+        if (b.temps.includes(temp)) sc += 5;
+        if (b.maxTon >= classTon) sc += 4;
+        return { b, sc };
+      }).sort((a, b) => b.sc - a.sc);
+      return scored[0].b;
+    }
+
+    function buildBerthReservationsForDate(dateIso, vehicles, trips, partners) {
+      const kind = getDateKind(dateIso);
+      const ymd = dateIso.replace(/-/g, '').slice(2);
+      const out = [];
+      let seq = 1;
+      const mkQr = () => `BRH-${ymd}-${String(seq++).padStart(3, '0')}`;
+      const vehById = {};
+      (vehicles || []).forEach(v => { vehById[v.id] = v; });
+
+      // 1) Outbound loading berth reservations linked to trips
+      const outSlotCount = {};
+      (trips || []).forEach(t => {
+        const v = vehById[t.vehicleId];
+        if (!v) return;
+        const primaryTemp = (v.chambers && v.chambers.includes('frozen')) ? 'frozen' : (v.chambers && v.chambers.includes('chilled')) ? 'chilled' : 'dry';
+        let startMin = Math.max(330, (t.startMin || 420) - 45);
+        let endMin = startMin + 45;
+        let berth = pickBestBerthFor(t.depotId, 'outbound', primaryTemp, v.classTon || 4);
+        let status = kind === 'past' ? 'completed' : kind === 'future' ? 'reserved' : 'reserved';
+        let checkedInAt = '', calledAt = '', dockedAt = '', completedAt = '', waitMin = 0;
+        let note = t.stops.length > 0 ? `${t.label}（${t.stops.length}店舗積込）` : '予備待機便（事前積込・緊急増便枠）';
+
+        // Deterministic showcase records on DEP-01 today (now = 09:35 = 575)
+        if (v.id === 'TRK-101') {
+          berth = getBerthById('BRH-HEI-01') || berth;
+          startMin = 375; endMin = 420; // 06:15-07:00
+          if (kind === 'today') { status = 'completed'; checkedInAt = '06:08'; calledAt = '06:12'; dockedAt = '06:15'; completedAt = '06:58'; waitMin = 4; }
+        } else if (v.id === 'TRK-105') {
+          berth = getBerthById('BRH-HEI-01') || berth;
+          startMin = 570; endMin = 615; // 09:30-10:15
+          note = '午後の都心スポット増便 事前積込';
+          if (kind === 'today') { status = 'called'; checkedInAt = '09:16'; calledAt = '09:31'; waitMin = 15; }
+        } else if (v.id === 'TRK-109') {
+          berth = getBerthById('BRH-HEI-02') || berth;
+          startMin = 540; endMin = 585; // 09:00-09:45
+          note = '都心予備便 冷蔵・常温混載積込';
+          if (kind === 'today') { status = 'docked'; checkedInAt = '08:52'; calledAt = '08:58'; dockedAt = '09:02'; waitMin = 6; }
+        } else if (v.id === 'SUB-202') {
+          berth = getBerthById('BRH-HEI-02') || berth;
+          startMin = 600; endMin = 645; // 10:00-10:45
+          note = '協力会社（湘南トランスポート）午前積込予約';
+          if (kind === 'today') { status = 'waiting'; checkedInAt = '09:17'; waitMin = 18; }
+        } else if (v.id === 'SUB-201') {
+          berth = getBerthById('BRH-HEI-02') || berth;
+          startMin = 660; endMin = 705; // 11:00-11:45
+          note = '協力会社 午後追荷・戻り積込枠';
+          if (kind === 'today') { status = 'reserved'; }
+        } else {
+          // Find a compatible berth + non-overlapping 45-min slot in the depot
+          const depBs = getDepotBerths(t.depotId).filter(b => b.maxTon >= (v.classTon || 4) && b.temps.includes(primaryTemp));
+          const cands = depBs.length ? depBs : getDepotBerths(t.depotId);
+          const prefStart = t.stops.length === 0 ? 630 : startMin;
+          let picked = null;
+          for (let step = 0; step < 12 && !picked; step++) {
+            const st = prefStart + step * 45;
+            const en = st + 45;
+            if (en > 1065) break;
+            for (const cb of cands) {
+              const busy = out.some(ex => ex.depotId === t.depotId && ex.berthId === cb.id && Math.max(st, toMin(ex.startTime)) < Math.min(en, toMin(ex.endTime)));
+              if (!busy) { picked = { cb, st, en }; break; }
+            }
+          }
+          if (picked) {
+            berth = picked.cb;
+            startMin = picked.st;
+            endMin = picked.en;
+          } else {
+            const dk = `${t.depotId}_${berth?.id || 'B'}`;
+            outSlotCount[dk] = (outSlotCount[dk] || 0);
+            startMin = Math.min(1000, prefStart + outSlotCount[dk] * 45);
+            endMin = startMin + 45;
+            outSlotCount[dk]++;
+          }
+          if (kind === 'today') {
+            if (endMin <= 530) {
+              status = 'completed'; checkedInAt = fromMin(startMin - 8); calledAt = fromMin(startMin - 3); dockedAt = fromMin(startMin); completedAt = fromMin(endMin - 2); waitMin = 5;
+            } else if (startMin <= 575 && endMin >= 575) {
+              status = 'docked'; checkedInAt = fromMin(startMin - 10); calledAt = fromMin(startMin - 4); dockedAt = fromMin(startMin); waitMin = 6;
+            } else if (startMin <= 605) {
+              status = 'waiting'; checkedInAt = fromMin(560); waitMin = 15;
+            }
+          }
+        }
+
+        const pList = partners || ((typeof STATE !== 'undefined' && STATE && STATE.partners) ? STATE.partners : []);
+        const pName = v.ownership === 'partner' ? (pList.find(px => px.id === v.partnerId)?.name || '協力会社') : '自社便';
+        out.push({
+          id: `BRES-${t.id}`,
+          qrCode: mkQr(),
+          depotId: t.depotId,
+          berthId: berth ? berth.id : null,
+          direction: 'outbound',
+          tripId: t.id,
+          vehicleId: v.id,
+          partnerId: v.partnerId || null,
+          ownership: v.ownership,
+          carrierName: pName,
+          plate: v.plate,
+          driverName: v.driverName,
+          classTon: v.classTon || 4,
+          temp: primaryTemp,
+          palletCount: Math.max(2, (t.stops.length || 1) * 3),
+          startTime: fromMin(startMin),
+          endTime: fromMin(endMin),
+          status,
+          checkedInAt: kind === 'past' ? fromMin(startMin - 8) : checkedInAt,
+          calledAt: kind === 'past' ? fromMin(startMin - 3) : calledAt,
+          dockedAt: kind === 'past' ? fromMin(startMin) : dockedAt,
+          completedAt: kind === 'past' ? fromMin(endMin - 2) : completedAt,
+          waitMin: kind === 'past' ? 6 : waitMin,
+          isWalkIn: false,
+          memo: note
+        });
+      });
+
+      // 2) Inbound unloading berth reservations (external trunk-line / manufacturer trucks)
+      const inboundSeeds = [
+        // DEP-01 平和島
+        ['DEP-01', 'BRH-HEI-05', '明治冷凍食品 幹線10t便', '足立 100 か 77-01', '中村 剛', 10, 'chilled', 16, '08:15', '09:15', 'docked', '08:05', '08:12', '08:18', '', 7, '荷下ろし遅延（予定時刻超過中）', null],
+        ['DEP-01', 'BRH-HEI-03', '北関東コールド 冷凍幹線', '宇都宮 100 さ 44-19', '佐藤 晃', 10, 'frozen', 18, '09:15', '10:15', 'waiting', '08:57', '', '', '', 38, '冷凍パレット18枚・検品時間長め（構内待機38分）', null],
+        ['DEP-01', 'BRH-HEI-05', '大田青果市場 入荷便', '品川 400 た 52-88', '伊藤 健', 4, 'chilled', 8, '09:45', '10:30', 'waiting', '09:23', '', '', '', 12, 'チルド青果ケース入荷', null],
+        ['DEP-01', 'BRH-HEI-06', '東洋製菓 スポット納品', '横浜 400 る 31-05', '加藤 昇', 2, 'dry', 4, '10:30', '11:15', 'reserved', '', '', '', '', 0, '受付QR提示必須・常温ケース', null],
+        ['DEP-01', 'BRH-HEI-03', '湘南トランスポート 幹線入荷', '横浜 100 す 90-12', '渡辺 誠一', 10, 'frozen', 14, '13:00', '14:00', 'reserved', '', '', '', '', 0, '協力会社ポータル事前予約済', 'PTR-02'],
+        // DEP-02 川口
+        ['DEP-02', 'BRH-KAW-03', '上越食品メーカー 幹線10t', '高崎 100 か 32-11', '高橋 亮', 10, 'dry', 16, '08:30', '09:30', 'completed', '08:20', '08:28', '08:32', '09:25', 8, '常温パレット入荷', null],
+        ['DEP-02', 'BRH-KAW-03', '埼北乳業 チルド入荷', '熊谷 400 い 61-04', '吉田 修', 4, 'chilled', 10, '09:45', '10:30', 'waiting', '09:02', '', '', '', 33, 'チルド入荷（待機33分超過）', null],
+        ['DEP-02', 'BRH-KAW-02', '関東ロジスティクス 横持便', '大宮 100 あ 88-30', '松本 拓', 4, 'frozen', 8, '11:00', '11:45', 'reserved', '', '', '', '', 0, '冷凍在庫補充', 'PTR-01'],
+        // DEP-03 船橋
+        ['DEP-03', 'BRH-FUN-03', '千葉ベイ水産 港湾入荷', '千葉 100 う 21-45', '林 孝雄', 10, 'frozen', 16, '09:00', '10:00', 'docked', '08:50', '08:56', '09:02', '', 6, '冷凍マグロ・水産加工', 'PTR-03'],
+        ['DEP-03', 'BRH-FUN-03', '京葉日用品メーカー便', '習志野 400 え 15-72', '清水 勇', 4, 'dry', 9, '10:30', '11:15', 'reserved', '', '', '', '', 0, 'ケース納品', null],
+        // DEP-04 仙台港
+        ['DEP-04', 'BRH-SND-03', '関東→仙台 幹線10t便', '仙台 100 お 66-20', '阿部 健一', 10, 'chilled', 20, '08:45', '09:45', 'docked', '08:30', '08:42', '08:46', '', 12, '関東DCからの夜間幹線到着', null],
+        ['DEP-04', 'BRH-SND-03', '三陸コールド 水産入荷', '宮城 100 か 39-08', '菅原 正', 10, 'frozen', 14, '10:00', '11:00', 'waiting', '09:20', '', '', '', 15, '冷凍魚介パレット', 'PTR-04'],
+        // DEP-05 郡山
+        ['DEP-05', 'BRH-KOR-03', '東北道 幹線横持便', '福島 100 き 18-55', '遠藤 誠', 10, 'dry', 16, '09:30', '10:30', 'waiting', '09:12', '', '', '', 23, 'ドラッグストア定番補充', 'PTR-05'],
+        ['DEP-05', 'BRH-KOR-01', '会津酪農 チルド入荷', '会津 400 く 09-12', '鈴木 浩', 4, 'chilled', 8, '11:00', '11:45', 'reserved', '', '', '', '', 0, '乳製品朝絞便', null],
+        // DEP-06 名古屋小牧
+        ['DEP-06', 'BRH-NGO-03', '関西DC→小牧 幹線10t', '名古屋 100 け 54-33', '近藤 悟', 10, 'chilled', 18, '09:00', '10:00', 'docked', '08:50', '08:55', '09:00', '', 5, '関西工場からの補充便', 'PTR-06'],
+        ['DEP-06', 'BRH-NGO-03', '東海飲料メーカー入荷', '尾張小牧 100 こ 71-88', '森田 豊', 10, 'dry', 20, '10:15', '11:15', 'reserved', '', '', '', '', 0, '飲料ケースパレット', null],
+        // DEP-07 静岡清水
+        ['DEP-07', 'BRH-SHZ-03', '東名幹線 清水受入便', '静岡 100 さ 41-02', '望月 進', 10, 'frozen', 14, '09:15', '10:15', 'waiting', '09:04', '', '', '', 31, '冷凍在庫補充（待機31分超過）', null],
+        ['DEP-07', 'BRH-SHZ-02', '駿河製茶 常温納品', '清水 400 し 12-90', '田村 健', 4, 'dry', 6, '11:00', '11:45', 'reserved', '', '', '', '', 0, '常温パレット6枚', null]
+      ];
+
+      inboundSeeds.forEach((row, idx) => {
+        const [depotId, berthId, carrierName, plate, driverName, classTon, temp, palletCount, startTime, endTime, tdStatus, cIn, callT, dockT, compT, tdWait, memo, partnerId] = row;
+        const st = kind === 'past' ? 'completed' : kind === 'future' ? 'reserved' : tdStatus;
+        out.push({
+          id: `BRES-IN-${String(idx + 1).padStart(2, '0')}`,
+          qrCode: mkQr(),
+          depotId,
+          berthId,
+          direction: 'inbound',
+          tripId: null,
+          vehicleId: null,
+          partnerId: partnerId || null,
+          ownership: partnerId ? 'partner' : 'external',
+          carrierName,
+          plate,
+          driverName,
+          classTon,
+          temp,
+          palletCount,
+          startTime,
+          endTime,
+          status: st,
+          checkedInAt: kind === 'past' ? fromMin(toMin(startTime) - 8) : kind === 'future' ? '' : cIn,
+          calledAt: kind === 'past' ? fromMin(toMin(startTime) - 3) : kind === 'future' ? '' : callT,
+          dockedAt: kind === 'past' ? startTime : kind === 'future' ? '' : dockT,
+          completedAt: kind === 'past' ? endTime : kind === 'future' ? '' : compT,
+          waitMin: kind === 'past' ? 7 : kind === 'future' ? 0 : tdWait,
+          isWalkIn: false,
+          memo
+        });
+      });
+
+      return out;
+    }
+
+    function getBerthReservationById(id) {
+      STATE.berthReservations = STATE.berthReservations || [];
+      return STATE.berthReservations.find(r => r.id === id) || null;
+    }
+    function getBerthReservationByTrip(tripId) {
+      if (!tripId) return null;
+      STATE.berthReservations = STATE.berthReservations || [];
+      return STATE.berthReservations.find(r => r.tripId === tripId) || null;
+    }
+    function getBerthReservationByVehicle(vehicleId) {
+      if (!vehicleId) return null;
+      STATE.berthReservations = STATE.berthReservations || [];
+      const list = STATE.berthReservations.filter(r => r.vehicleId === vehicleId);
+      return list.find(r => r.status === 'called' || r.status === 'waiting' || r.status === 'docked') || list[0] || null;
+    }
+
+    function evaluateBerthIssues(res, allRes) {
+      const issues = [];
+      const berth = res.berthId ? getBerthById(res.berthId) : null;
+      if (berth) {
+        if (!berth.temps.includes(res.temp)) {
+          issues.push({ kind: 'temp', label: `温度帯不一致(${TEMP_META[res.temp]?.label || res.temp})`, severe: true });
+        }
+        if (res.classTon > berth.maxTon) {
+          issues.push({ kind: 'ton', label: `車格超過(${res.classTon}t > ${berth.maxTon}t)`, severe: true });
+        }
+        if (berth.direction !== 'both' && berth.direction !== res.direction) {
+          issues.push({ kind: 'dir', label: `${BERTH_DIRECTION_META[berth.direction]?.short}専用バース`, severe: false });
+        }
+        const rs = toMin(res.startTime), re = toMin(res.endTime);
+        const conflict = (allRes || []).find(o =>
+          o.id !== res.id &&
+          o.depotId === res.depotId &&
+          o.berthId === res.berthId &&
+          o.status !== 'completed' &&
+          res.status !== 'completed' &&
+          Math.max(rs, toMin(o.startTime)) < Math.min(re, toMin(o.endTime))
+        );
+        if (conflict) {
+          issues.push({ kind: 'overlap', label: `予約重複(${conflict.plate.split(' ')[0]}等)`, severe: true });
+        }
+      }
+      if (getDateKind(STATE.ui.activeDate) === 'today') {
+        if (res.status === 'docked' && 575 > toMin(res.endTime)) {
+          issues.push({ kind: 'overrun', label: `作業超過(+${575 - toMin(res.endTime)}分)`, severe: true });
+        }
+        if (res.status === 'waiting' && (res.waitMin || 0) >= 30) {
+          issues.push({ kind: 'wait', label: `待機超過(${res.waitMin}分)`, severe: true });
+        }
+      }
+      return issues;
+    }
+
     function createInitialState() {
       const partners = [
         { id: 'PTR-01', name: '関東ロジスティクス株式会社', area: '東京・埼玉・幹線', contact: '高橋 部長', rateType: '4t/10t車建て＋距離割増' },
@@ -1386,6 +1715,7 @@
 
       const rollCalls = buildRollCallsForDate(BASE_TODAY_ISO, vehicles, trips);
       const instructions = buildInstructionsForDate(BASE_TODAY_ISO, vehicles, trips);
+      const berthReservations = buildBerthReservationsForDate(BASE_TODAY_ISO, vehicles, trips, partners);
 
       return {
         depots: DEPOTS,
@@ -1399,6 +1729,7 @@
         incidentReports,
         rollCalls,
         instructions,
+        berthReservations,
         ui: {
           currentScreen: 'timeline',
           depotFilter: 'ALL',
@@ -1481,7 +1812,12 @@
           instructionStatusFilter: 'all',
           instructionOwnershipFilter: 'all',
           instructionSearch: '',
-          instructionDraftSegments: []
+          instructionDraftSegments: [],
+          berthDepotId: 'DEP-01',
+          berthDirectionFilter: 'all',
+          berthStatusFilter: 'all',
+          berthSearch: '',
+          selectedBerthResId: null
         }
       };
     }
@@ -1494,7 +1830,8 @@
       integrationLogs: STATE.integrationLogs,
       incidentReports: STATE.incidentReports,
       rollCalls: STATE.rollCalls,
-      instructions: STATE.instructions
+      instructions: STATE.instructions,
+      berthReservations: STATE.berthReservations
     }));
     let DAY_CACHE = {};
     let replayTimer = null;
@@ -1719,6 +2056,7 @@
 
       base.rollCalls = buildRollCallsForDate(dateIso, base.vehicles, base.trips);
       base.instructions = buildInstructionsForDate(dateIso, base.vehicles, base.trips);
+      base.berthReservations = buildBerthReservationsForDate(dateIso, base.vehicles, base.trips);
       return base;
     }
 
@@ -1731,7 +2069,8 @@
           integrationLogs: STATE.integrationLogs,
           incidentReports: STATE.incidentReports,
           rollCalls: STATE.rollCalls,
-          instructions: STATE.instructions
+          instructions: STATE.instructions,
+          berthReservations: STATE.berthReservations
         };
       }
       if (!DAY_CACHE[dateIso]) {
@@ -1824,7 +2163,8 @@
         integrationLogs: STATE.integrationLogs,
         incidentReports: STATE.incidentReports,
         rollCalls: STATE.rollCalls,
-        instructions: STATE.instructions
+        instructions: STATE.instructions,
+        berthReservations: STATE.berthReservations
       };
 
       const next = DAY_CACHE[targetIso] || buildDaySnapshot(targetIso);
@@ -1836,6 +2176,7 @@
       STATE.incidentReports = next.incidentReports;
       STATE.rollCalls = next.rollCalls || buildRollCallsForDate(targetIso, next.vehicles, next.trips);
       STATE.instructions = next.instructions || buildInstructionsForDate(targetIso, next.vehicles, next.trips);
+      STATE.berthReservations = next.berthReservations || buildBerthReservationsForDate(targetIso, next.vehicles, next.trips);
       STATE.ui.activeDate = targetIso;
 
       if (replayTimer) {
@@ -2452,6 +2793,7 @@
       { id: 'fleet',       group: '動態・現場・傭車', label: '動態管制マップ',     sub: 'リアルタイム位置・走行軌跡リプレイ・動的ETA・未納品ストップ他車両振替', icon: '<polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/>' },
       { id: 'rollcall',    group: '動態・現場・傭車', label: '点呼・アルコール管理', sub: '法定点呼（乗務前・中間・乗務後）・アルコール検知・日常点検承認・法定点呼簿CSV出力', icon: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>' },
       { id: 'instructions', group: '動態・現場・傭車', label: 'デジタル運行指示書', sub: '法定運行指示書・高速道路ルート指定・版数管理（再配車自動改訂）・PWA受領確認・A4印刷', icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/>' },
+      { id: 'berths',       group: '動態・現場・傭車', label: 'バース予約・管制', sub: '出荷積込・入荷荷下ろしバース予約枠・構内待機呼出・受付QRコード・荷待ち30分監視', icon: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/><path d="M15 21V9"/>' },
       { id: 'driver',      group: '動態・現場・傭車', label: 'ドライバーPWA',      sub: '法定点呼申告・運行指示書確認・オフライン同期・QR検品・電子受領(POD)サイン', icon: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>' },
       { id: 'partner',     group: '動態・現場・傭車', label: '協力会社ポータル',   sub: '傭車配車依頼の受託/辞退・車両/ドライバー割当・傭車支払明細', icon: '<path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/>' },
       { id: 'pnl',         group: '収支・連携・公開', label: '収支・予実分析',     sub: '荷主請求タリフ×傭車支払タリフ・便別粗利・定時率＆荷待ち時間KPI', icon: '<line x1="12" x2="12" y1="20" y2="10"/><line x1="18" x2="18" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="16"/>' },
@@ -2488,6 +2830,8 @@
         STATE.ui.rolePreview = 'public';
       } else if (screenId === 'rollcall') {
         STATE.ui.rolePreview = STATE.ui.rolePreview === 'manager' ? 'manager' : 'admin';
+      } else if (screenId === 'berths') {
+        STATE.ui.rolePreview = STATE.ui.rolePreview === 'warehouse' ? 'warehouse' : 'admin';
       } else {
         STATE.ui.rolePreview = 'admin';
       }
@@ -2509,16 +2853,17 @@
     function switchRolePreview(role) {
       STATE.ui.rolePreview = role;
       if (role === 'manager') STATE.ui.currentScreen = 'rollcall';
+      else if (role === 'warehouse') STATE.ui.currentScreen = 'berths';
       else if (role === 'driver') STATE.ui.currentScreen = 'driver';
       else if (role === 'partner') STATE.ui.currentScreen = 'partner';
       else if (role === 'public') STATE.ui.currentScreen = 'tracking';
-      else if (['rollcall', 'driver', 'partner', 'tracking'].includes(STATE.ui.currentScreen)) STATE.ui.currentScreen = 'timeline';
+      else if (['rollcall', 'berths', 'driver', 'partner', 'tracking'].includes(STATE.ui.currentScreen)) STATE.ui.currentScreen = 'timeline';
       if (STATE.ui.currentScreen !== 'fleet' && replayTimer) {
         clearInterval(replayTimer);
         replayTimer = null;
         STATE.ui.isReplaying = false;
       }
-      const roleLbl = role === 'admin' ? '管理者・配車担当' : role === 'manager' ? '運行管理者（点呼執行）' : role === 'driver' ? 'ドライバーPWA' : role === 'partner' ? '協力会社ポータル' : '公開トラッキング';
+      const roleLbl = role === 'admin' ? '管理者・配車担当' : role === 'manager' ? '運行管理者（点呼執行）' : role === 'warehouse' ? '倉庫・バース担当' : role === 'driver' ? 'ドライバーPWA' : role === 'partner' ? '協力会社ポータル' : '公開トラッキング';
       showToast(`ロールプレビューを「${roleLbl}」に切替えました`, 'info');
       renderAll();
     }
@@ -2576,6 +2921,14 @@
         if (need > 0) return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-warning border">${need}</span>`;
         return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tint-success border">済</span>`;
       }
+      if (screenId === 'berths') {
+        const list = (STATE.berthReservations || []).filter(r => matchesDepot(r.depotId));
+        const activeQ = list.filter(r => r.status === 'waiting' || r.status === 'called');
+        const over30 = activeQ.filter(r => r.status === 'waiting' && (r.waitMin || 0) >= 30).length;
+        if (over30 > 0) return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-error border">${activeQ.length}</span>`;
+        if (activeQ.length > 0) return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-warning border">${activeQ.length}</span>`;
+        return `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tint-success border">空</span>`;
+      }
       if (screenId === 'driver') {
         const q = STATE.ui.offlineQueue.length;
         return q > 0 ? `<span class="px-1.5 py-0.5 rounded-full text-xs font-semibold tabular-nums tint-warning border">${q}</span>` : '';
@@ -2617,6 +2970,7 @@
       document.getElementById('authRoleLabel').textContent =
         STATE.ui.rolePreview === 'admin' ? '管理者' :
         STATE.ui.rolePreview === 'manager' ? '運行管理者' :
+        STATE.ui.rolePreview === 'warehouse' ? '倉庫・バース' :
         STATE.ui.rolePreview === 'driver' ? 'ドライバー' :
         STATE.ui.rolePreview === 'partner' ? '協力会社' : 'ゲスト閲覧';
 
@@ -4040,6 +4394,13 @@
                               const tIns = getInstructionByTrip(t.id);
                               const iMeta = INSTRUCTION_STATUS_META[tIns?.status || 'draft'];
                               return `<button type="button" onclick="event.stopPropagation(); openInstructionForTrip('${t.id}');" class="px-1.5 py-0.5 rounded border text-xs font-semibold ${iMeta.cls} hover:opacity-85" title="デジタル運行指示書を開く">指示書v${tIns?.version || 1}</button>`;
+                            })()}
+                            ${(() => {
+                              const bRes = getBerthReservationByTrip(t.id);
+                              if (!bRes) return '';
+                              const b = getBerthById(bRes.berthId);
+                              const bMeta = BERTH_RES_STATUS_META[bRes.status] || BERTH_RES_STATUS_META.reserved;
+                              return `<button type="button" onclick="event.stopPropagation(); openBerthForTrip('${t.id}');" class="px-1.5 py-0.5 rounded border text-xs font-semibold ${bMeta.cls} hover:opacity-85" title="バース予約・管制を開く（${esc(bRes.startTime)}–${esc(bRes.endTime)}）">${esc(b ? b.code : '未割当')}</button>`;
                             })()}
                             <span class="text-[var(--muted-foreground)]">${t.partnerStatus === 'requested' ? '受託待' : `${t.distanceKm}km`}</span>
                           </span>
@@ -7559,6 +7920,29 @@
                   </div>
                 </div>
 
+                <!-- Loading Berth Info -->
+                ${(() => {
+                  const bRes = getBerthReservationByTrip(selTrip.id);
+                  if (!bRes) return '';
+                  const b = getBerthById(bRes.berthId);
+                  const bm = BERTH_RES_STATUS_META[bRes.status] || BERTH_RES_STATUS_META.reserved;
+                  return `
+                    <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-bold">🅿️ 積込バース指定</span>
+                        <span class="px-2 py-0.5 rounded border tint-primary font-mono font-bold">${esc(selDep ? selDep.short : bRes.depotId)} ${esc(b ? `${b.code} ${b.name}` : '未割当')}</span>
+                        <span class="font-mono font-semibold tabular-nums">${esc(bRes.startTime)}–${esc(bRes.endTime)}</span>
+                        <span class="px-2 py-0.5 rounded-full border font-semibold ${bm.cls}">${esc(bm.short)}</span>
+                        <span class="font-mono text-[var(--muted-foreground)]">受付ID: ${esc(bRes.qrCode)}</span>
+                      </div>
+                      <div class="no-print flex items-center gap-1.5">
+                        <button type="button" onclick="showBerthQrModal('${bRes.id}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-semibold hover:border-[var(--primary)]">受付QR</button>
+                        <button type="button" onclick="openBerthForTrip('${selTrip.id}')" class="px-2 py-1 rounded border tint-primary font-semibold hover:opacity-85">バース管理 →</button>
+                      </div>
+                    </div>
+                  `;
+                })()}
+
                 <!-- Expressway Route Specification -->
                 <div class="rounded-lg border border-[var(--border)] overflow-hidden">
                   <div class="px-3 py-2 bg-[var(--content)] border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
@@ -8481,6 +8865,34 @@
                     </div>
                   `;
                 })()}
+                ${(() => {
+                  const pwaBr = getBerthReservationByTrip(trip.id) || getBerthReservationByVehicle(v.id);
+                  if (!pwaBr) return '';
+                  const brB = getBerthById(pwaBr.berthId);
+                  const brDep = getDepot(pwaBr.depotId);
+                  const brMeta = BERTH_RES_STATUS_META[pwaBr.status] || BERTH_RES_STATUS_META.reserved;
+                  const dirM = BERTH_DIRECTION_META[pwaBr.direction] || BERTH_DIRECTION_META.outbound;
+                  const isCalled = pwaBr.status === 'called';
+                  const wrapCls = isCalled ? 'tint-primary' : pwaBr.status === 'waiting' && (pwaBr.waitMin || 0) >= 30 ? 'tint-error' : pwaBr.status === 'waiting' ? 'tint-warning' : 'border-[var(--border)] bg-[var(--content)]';
+                  return `
+                    <div class="rounded-lg border p-2.5 text-xs space-y-1.5 ${wrapCls}">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-bold text-[var(--foreground)] flex items-center gap-1 min-w-0 truncate">
+                          <span>${isCalled ? '🔔' : '🅿️'} ${esc(brDep ? brDep.short : '')} ${esc(brB ? brB.code : 'バース未定')}</span>
+                          <span class="px-1.5 py-0.5 rounded border font-semibold ${dirM.cls}">${esc(dirM.short)}</span>
+                          <span class="px-1.5 py-0.5 rounded border font-semibold ${brMeta.cls}">${esc(brMeta.short)}</span>
+                        </span>
+                        <button type="button" onclick="showBerthQrModal('${pwaBr.id}')" class="px-2 py-1 rounded border bg-[var(--card)] border-[var(--border)] text-[var(--primary)] font-bold shrink-0 hover:border-[var(--primary)]">受付QR</button>
+                      </div>
+                      <div class="flex flex-wrap items-center justify-between gap-1.5">
+                        <span class="tabular-nums text-[var(--foreground)]">${isCalled ? `<strong>${esc(brB ? `${brB.code}（${brB.name}）` : '指定バース')}へ接車してください</strong>` : `予約枠 ${esc(pwaBr.startTime)}–${esc(pwaBr.endTime)}${pwaBr.waitMin > 0 && pwaBr.status === 'waiting' ? ` ・ 待機${pwaBr.waitMin}分` : ''}`}</span>
+                        ${pwaBr.status === 'reserved' ? `<button type="button" onclick="checkInBerthReservation('${pwaBr.id}','PWA到着受付')" class="px-2 py-0.5 rounded border tint-warning font-bold shrink-0">構内到着受付</button>` : ''}
+                        ${pwaBr.status === 'called' ? `<button type="button" onclick="startBerthDocking('${pwaBr.id}')" class="px-2 py-0.5 rounded font-bold shrink-0" style="background:var(--primary); color:var(--primary-foreground);">接車開始</button>` : ''}
+                        ${pwaBr.status === 'docked' ? `<button type="button" onclick="completeBerthReservation('${pwaBr.id}')" class="px-2 py-0.5 rounded font-bold shrink-0" style="background:var(--success); color:var(--primary-foreground);">荷役完了</button>` : ''}
+                      </div>
+                    </div>
+                  `;
+                })()}
                 ${restLogs.length > 0 ? `
                   <div class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--content)] text-xs flex flex-wrap items-center justify-between gap-1.5 tabular-nums">
                     <span class="text-[var(--muted-foreground)] font-medium">休憩打刻:</span>
@@ -9069,6 +9481,734 @@
       renderAll();
     }
 
+    /* =====================================================================
+     * SCREEN: バース予約・管制（出荷積込 + 入荷荷下ろし + 受付QRコード）
+     * ===================================================================== */
+
+    function getActiveBerthDepotId() {
+      if (STATE.ui.depotFilter && STATE.ui.depotFilter.startsWith('DEP-')) {
+        return STATE.ui.depotFilter;
+      }
+      return STATE.ui.berthDepotId || 'DEP-01';
+    }
+
+    function openBerthForTrip(tripId) {
+      const t = getTrip(tripId);
+      const r = getBerthReservationByTrip(tripId);
+      if (t) STATE.ui.berthDepotId = t.depotId;
+      if (r) STATE.ui.selectedBerthResId = r.id;
+      navigate('berths');
+    }
+
+    function updateBerthSearch(val, caretPos, ev) {
+      if (ev && ev.isComposing) return;
+      STATE.ui.berthSearch = String(val || '');
+      const host = document.getElementById('berthListHost');
+      if (host) host.innerHTML = renderBerthListTableHtml(getActiveBerthDepotId());
+      const inp = document.getElementById('berthSearchInput');
+      if (inp && document.activeElement !== inp) {
+        try {
+          inp.focus({ preventScroll: true });
+          if (typeof caretPos === 'number') inp.setSelectionRange(caretPos, caretPos);
+        } catch (_) {}
+      }
+    }
+
+    function getFilteredBerthReservations(depotId) {
+      const dir = STATE.ui.berthDirectionFilter || 'all';
+      const st = STATE.ui.berthStatusFilter || 'all';
+      const q = (STATE.ui.berthSearch || '').trim().toLowerCase();
+      return (STATE.berthReservations || []).filter(r => {
+        if (r.depotId !== depotId) return false;
+        if (dir !== 'all' && r.direction !== dir) return false;
+        if (st === 'active_queue' && !(r.status === 'waiting' || r.status === 'called')) return false;
+        if (st !== 'all' && st !== 'active_queue' && r.status !== st) return false;
+        if (q) {
+          const b = getBerthById(r.berthId);
+          const hay = [r.qrCode, r.plate, r.driverName, r.carrierName, r.tripId || '', r.vehicleId || '', b?.code || '', b?.name || '', r.memo || ''].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      }).sort((a, b) => toMin(a.startTime) - toMin(b.startTime));
+    }
+
+    function renderBerthListTableHtml(depotId) {
+      const allDepot = (STATE.berthReservations || []).filter(r => r.depotId === depotId);
+      const rows = getFilteredBerthReservations(depotId);
+      if (!rows.length) {
+        return `<div class="p-6 text-center text-xs text-[var(--muted-foreground)]">条件に一致するバース予約はありません。</div>`;
+      }
+      return `
+        <div class="overflow-x-auto thin-scroll">
+          <table class="w-full text-xs border-collapse min-w-[660px]">
+            <thead>
+              <tr class="text-left text-[var(--muted-foreground)] bg-[var(--content)] border-b border-[var(--border)]">
+                <th class="py-2 px-3 font-semibold whitespace-nowrap">枠 / 受付ID</th>
+                <th class="py-2 px-2 font-semibold whitespace-nowrap">区分</th>
+                <th class="py-2 px-2 font-semibold whitespace-nowrap">バース</th>
+                <th class="py-2 px-2 font-semibold">車両 / 荷主・運送会社</th>
+                <th class="py-2 px-2 font-semibold whitespace-nowrap">状態 / 警告</th>
+                <th class="py-2 px-3 font-semibold whitespace-nowrap text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[var(--border)]">
+              ${rows.map(r => {
+                const b = getBerthById(r.berthId);
+                const dm = BERTH_DIRECTION_META[r.direction] || BERTH_DIRECTION_META.outbound;
+                const sm = BERTH_RES_STATUS_META[r.status] || BERTH_RES_STATUS_META.reserved;
+                const issues = evaluateBerthIssues(r, allDepot);
+                const isSel = STATE.ui.selectedBerthResId === r.id;
+                return `
+                  <tr class="surface-hover ${isSel ? 'tint-primary' : ''}">
+                    <td class="py-2 px-3 whitespace-nowrap tabular-nums">
+                      <div class="font-mono font-bold">${esc(r.startTime)}–${esc(r.endTime)}</div>
+                      <div class="font-mono text-[var(--muted-foreground)]">${esc(r.qrCode)}</div>
+                    </td>
+                    <td class="py-2 px-2 whitespace-nowrap">
+                      <span class="px-1.5 py-0.5 rounded border font-semibold ${dm.cls}">${esc(dm.short)}</span>
+                    </td>
+                    <td class="py-2 px-2 whitespace-nowrap">
+                      <div class="font-mono font-bold">${esc(b ? b.code : '未割当')}</div>
+                      <div class="text-[var(--muted-foreground)]">${esc(r.classTon)}t・${TEMP_META[r.temp]?.short || r.temp}</div>
+                    </td>
+                    <td class="py-2 px-2 min-w-[160px]">
+                      <div class="font-bold truncate">${esc(r.carrierName)}${r.isWalkIn ? ' <span class="px-1 rounded border tint-warning font-semibold">飛込</span>' : ''}</div>
+                      <div class="text-[var(--muted-foreground)] truncate">${esc(r.plate)} / ${esc(r.driverName)}</div>
+                    </td>
+                    <td class="py-2 px-2">
+                      <div class="flex flex-wrap items-center gap-1">
+                        <span class="px-2 py-0.5 rounded-full border font-semibold whitespace-nowrap ${sm.cls}">${esc(sm.short)}</span>
+                        ${r.status === 'waiting' && r.waitMin > 0 ? `<span class="font-mono tabular-nums font-bold" style="color:${r.waitMin >= 30 ? 'var(--error)' : 'var(--warning)'};">${r.waitMin}分</span>` : ''}
+                        ${issues.map(iss => `<span class="px-1.5 py-0.5 rounded border font-semibold whitespace-nowrap ${iss.severe ? 'tint-error' : 'tint-warning'}">⚠ ${esc(iss.label)}</span>`).join('')}
+                      </div>
+                    </td>
+                    <td class="py-2 px-3 whitespace-nowrap text-right">
+                      <div class="inline-flex items-center gap-1">
+                        ${r.status === 'reserved' ? `<button type="button" onclick="checkInBerthReservation('${r.id}','受付操作')" class="px-2 py-1 rounded border tint-warning font-semibold">受付済</button>` : ''}
+                        ${r.status === 'waiting' ? `<button type="button" onclick="callBerthReservation('${r.id}','${r.berthId || ''}')" class="px-2 py-1 rounded border tint-primary font-semibold">呼出</button>` : ''}
+                        ${r.status === 'called' ? `<button type="button" onclick="startBerthDocking('${r.id}')" class="px-2 py-1 rounded font-semibold" style="background:var(--primary); color:var(--primary-foreground);">接車</button>` : ''}
+                        ${r.status === 'docked' ? `<button type="button" onclick="completeBerthReservation('${r.id}')" class="px-2 py-1 rounded font-semibold" style="background:var(--success); color:var(--primary-foreground);">完了</button>` : ''}
+                        <button type="button" onclick="showBerthQrModal('${r.id}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-semibold hover:border-[var(--primary)]">QR</button>
+                        <button type="button" onclick="openBerthReservationModal('${r.id}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-semibold hover:border-[var(--primary)]">編集</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function checkInBerthReservation(resId, sourceLabel) {
+      const r = getBerthReservationById(resId);
+      if (!r) return;
+      const nowFull = formatNowTime();
+      r.status = 'waiting';
+      r.checkedInAt = nowFull.slice(0, 5);
+      r.waitMin = r.waitMin || 0;
+      const b = getBerthById(r.berthId);
+      const dep = getDepot(r.depotId);
+      STATE.integrationLogs.unshift({
+        id: uid('LOG'),
+        time: nowFull,
+        direction: 'Inbound',
+        adapter: sourceLabel === 'QR受付' ? 'Gate QR Scanner' : 'PWA / Berth Console',
+        endpoint: '/api/v1/berths/check-in',
+        idempotencyKey: `brh_in_${r.qrCode.toLowerCase()}`,
+        status: 'success',
+        code: 200,
+        summary: `バース受付完了 ${r.qrCode}（${dep ? dep.short : r.depotId} ${b ? b.code : ''} / ${r.carrierName}）`,
+        payload: { qrCode: r.qrCode, reservationId: r.id, source: sourceLabel, status: 'waiting' }
+      });
+      if (sourceLabel === 'PWA到着受付') {
+        enqueueOrSync({ type: 'BERTH_IN', label: `構内受付 ${r.qrCode} (${dep ? dep.short : ''})`, payload: { resId: r.id, qrCode: r.qrCode } });
+      } else {
+        showToast(`${r.qrCode}（${r.carrierName}）を構内待機（受付済）にしました`, 'success');
+      }
+      renderAll();
+    }
+
+    function callBerthReservation(resId, berthId) {
+      const r = getBerthReservationById(resId);
+      if (!r) return;
+      if (berthId) r.berthId = berthId;
+      const b = getBerthById(r.berthId);
+      const dep = getDepot(r.depotId);
+      const nowFull = formatNowTime();
+      r.status = 'called';
+      r.calledAt = nowFull.slice(0, 5);
+      if (!r.checkedInAt) r.checkedInAt = nowFull.slice(0, 5);
+      const msg = `【バース呼出】${dep ? dep.short : r.depotId} ${b ? `${b.code}（${b.name}）` : '指定バース'}へ接車してください（${r.plate}）`;
+      STATE.ui.sseLogs.unshift({ time: nowFull.slice(0, 5), text: msg, unread: true });
+      showToast(`${r.carrierName} を ${b ? b.code : '指定バース'} へ呼出・PWA通知しました`, 'success');
+      renderAll();
+    }
+
+    function startBerthDocking(resId) {
+      const r = getBerthReservationById(resId);
+      if (!r) return;
+      const nowFull = formatNowTime();
+      r.status = 'docked';
+      r.dockedAt = nowFull.slice(0, 5);
+      if (!r.checkedInAt) r.checkedInAt = nowFull.slice(0, 5);
+      const b = getBerthById(r.berthId);
+      showToast(`${b ? b.code : ''} 接車・荷役を開始しました（${r.carrierName}）`, 'info');
+      renderAll();
+    }
+
+    function completeBerthReservation(resId) {
+      const r = getBerthReservationById(resId);
+      if (!r) return;
+      const nowFull = formatNowTime();
+      r.status = 'completed';
+      r.completedAt = nowFull.slice(0, 5);
+      const b = getBerthById(r.berthId);
+      showToast(`${b ? b.code : ''} の荷役完了・退場を記録しました（${r.carrierName}）`, 'success');
+      renderAll();
+    }
+
+    function exportBerthCsv() {
+      const depotId = getActiveBerthDepotId();
+      const rows = (STATE.berthReservations || []).filter(r => r.depotId === depotId);
+      const header = 'qr_code,depot,berth,direction,status,start_time,end_time,carrier,plate,driver,class_ton,temp,pallets,checked_in,called_at,docked_at,completed_at,wait_min,walk_in';
+      const lines = rows.map(r => {
+        const b = getBerthById(r.berthId);
+        return [r.qrCode, r.depotId, b ? b.code : '', r.direction, r.status, r.startTime, r.endTime, `"${(r.carrierName || '').replace(/"/g, '""')}"`, r.plate, r.driverName, r.classTon, r.temp, r.palletCount, r.checkedInAt, r.calledAt, r.dockedAt, r.completedAt, r.waitMin || 0, r.isWalkIn ? '1' : '0'].join(',');
+      });
+      downloadTextFile(`berth_log_${depotId}_${STATE.ui.activeDate.replace(/-/g, '')}.csv`, [header, ...lines].join('\n'));
+      showToast(`バース実績CSV（${depotId}・${rows.length}件）を出力しました`, 'success');
+    }
+
+    function showBerthQrModal(resId) {
+      const r = getBerthReservationById(resId);
+      if (!r) return;
+      const dep = getDepot(r.depotId);
+      const b = getBerthById(r.berthId);
+      const dm = BERTH_DIRECTION_META[r.direction] || BERTH_DIRECTION_META.outbound;
+      const sm = BERTH_RES_STATUS_META[r.status] || BERTH_RES_STATUS_META.reserved;
+      openModal(`
+        <div class="p-4 border-b border-[var(--border)] flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-bold">バース受付QRコード（デジタル受付票）</h3>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">${esc(dep ? dep.name : r.depotId)} ／ ${esc(b ? b.gateQr : '受付ゲート')}</div>
+          </div>
+          <button type="button" onclick="closeModal()" class="p-1.5 rounded border border-[var(--border)]">✕</button>
+        </div>
+        <div class="p-5 flex flex-col items-center gap-3 text-xs">
+          <div class="p-3 rounded-xl border-2 border-[var(--border)] bg-[var(--card)] shadow-sm">
+            ${renderFakeQrSvg(r.qrCode, 180)}
+          </div>
+          <div class="font-mono text-base font-extrabold tracking-wider">${esc(r.qrCode)}</div>
+          <div class="flex flex-wrap justify-center gap-1.5">
+            <span class="px-2 py-0.5 rounded border font-bold ${dm.cls}">${esc(dm.label)}</span>
+            <span class="px-2 py-0.5 rounded-full border font-bold ${sm.cls}">${esc(sm.label)}</span>
+            <span class="px-2 py-0.5 rounded border ${TEMP_META[r.temp]?.cls || 'tint-muted'} font-semibold">${TEMP_META[r.temp]?.label || r.temp}</span>
+          </div>
+          <div class="w-full rounded-lg border border-[var(--border)] bg-[var(--content)] p-3 space-y-1.5 tabular-nums">
+            <div class="flex justify-between gap-2"><span class="text-[var(--muted-foreground)]">指定バース</span><strong>${esc(b ? `${b.code} ${b.name}` : '未割当（受付時に案内）')}</strong></div>
+            <div class="flex justify-between gap-2"><span class="text-[var(--muted-foreground)]">予約枠</span><strong class="font-mono">${esc(r.startTime)}–${esc(r.endTime)}</strong></div>
+            <div class="flex justify-between gap-2"><span class="text-[var(--muted-foreground)]">運送会社 / 車両</span><strong>${esc(r.carrierName)}（${esc(r.classTon)}t）</strong></div>
+            <div class="flex justify-between gap-2"><span class="text-[var(--muted-foreground)]">ナンバー / 運転手</span><span>${esc(r.plate)} / ${esc(r.driverName)}</span></div>
+            <div class="flex justify-between gap-2"><span class="text-[var(--muted-foreground)]">荷量目安</span><span>${r.palletCount} パレット相当</span></div>
+            ${r.checkedInAt ? `<div class="flex justify-between gap-2"><span class="text-[var(--muted-foreground)]">構内受付時刻</span><strong style="color:var(--success);">${esc(r.checkedInAt)}</strong></div>` : ''}
+          </div>
+          <div class="w-full space-y-2 pt-1">
+            ${r.status === 'reserved' ? `
+              <button type="button" onclick="checkInBerthReservation('${r.id}','QR受付'); showBerthQrModal('${r.id}');" class="w-full py-2.5 rounded-lg font-bold" style="background:var(--primary); color:var(--primary-foreground);">
+                📷 受付端末でQRスキャン（構内受付済にする）
+              </button>
+            ` : r.status === 'called' ? `
+              <button type="button" onclick="startBerthDocking('${r.id}'); showBerthQrModal('${r.id}');" class="w-full py-2.5 rounded-lg font-bold" style="background:var(--primary); color:var(--primary-foreground);">
+                📷 QR確認して接車・荷役開始
+              </button>
+            ` : r.status === 'waiting' ? `
+              <button type="button" onclick="callBerthReservation('${r.id}','${r.berthId || ''}'); showBerthQrModal('${r.id}');" class="w-full py-2.5 rounded-lg border tint-primary font-bold">
+                🔔 指定バースへ呼出・PWA通知
+              </button>
+            ` : ''}
+            <button type="button" onclick="showToast('受付番号 ${esc(r.qrCode)} をコピーしました（シミュレーション）','info')" class="w-full py-2 rounded-lg border border-[var(--border)] bg-[var(--content)] font-semibold hover:border-[var(--primary)]">受付番号をコピー / 印刷ガイド</button>
+          </div>
+        </div>
+      `, 'max-w-md');
+    }
+
+    function openBerthQrScannerModal() {
+      const depotId = getActiveBerthDepotId();
+      const pending = (STATE.berthReservations || []).filter(r => r.depotId === depotId && r.status === 'reserved');
+      const samples = pending.slice(0, 4);
+      openModal(`
+        <div class="p-4 border-b border-[var(--border)] flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-bold">受付ゲート QRスキャナー（シミュレーション）</h3>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">ドライバーまたは協力会社が提示する受付QRコードを読取り、構内待機キューへ登録します。</div>
+          </div>
+          <button type="button" onclick="closeModal()" class="p-1.5 rounded border border-[var(--border)]">✕</button>
+        </div>
+        <div class="p-5 space-y-3 text-xs">
+          <div class="relative rounded-xl border border-[var(--border)] bg-[var(--content)] h-28 flex flex-col items-center justify-center overflow-hidden">
+            <div class="w-40 h-16 border-2 rounded-lg relative overflow-hidden" style="border-color:var(--primary);">
+              <div class="absolute inset-x-0 h-0.5 scan-line" style="background:var(--error);"></div>
+            </div>
+            <div class="mt-1.5 text-[var(--muted-foreground)]">受付QRコードをかざしてください</div>
+          </div>
+          <div class="flex gap-2">
+            <input id="berthQrScanInput" type="text" placeholder="例: ${samples[0]?.qrCode || 'BRH-261227-001'}" class="flex-1 px-3 py-2 rounded-md border border-[var(--border)] bg-[var(--content)] font-mono font-bold"/>
+            <button type="button" onclick="scanBerthQrCode(document.getElementById('berthQrScanInput').value)" class="px-4 py-2 rounded-md font-bold shrink-0" style="background:var(--primary); color:var(--primary-foreground);">読取受付</button>
+          </div>
+          ${samples.length > 0 ? `
+            <div class="space-y-1.5 pt-2 border-t border-[var(--border)]">
+              <div class="font-bold text-[var(--muted-foreground)]">ワンタップ読取テスト（本日の未受付予約）</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                ${samples.map(s => `
+                  <button type="button" onclick="scanBerthQrCode('${s.qrCode}')" class="p-2 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] text-left">
+                    <div class="font-mono font-bold">${esc(s.qrCode)} <span class="px-1 rounded border ${BERTH_DIRECTION_META[s.direction].cls}">${BERTH_DIRECTION_META[s.direction].short}</span></div>
+                    <div class="text-[var(--muted-foreground)] truncate">${esc(s.carrierName)} / ${esc(s.startTime)}</div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          ` : `<div class="p-3 rounded border border-dashed border-[var(--border)] text-center text-[var(--muted-foreground)]">この拠点の未受付予約はありません。</div>`}
+        </div>
+      `, 'max-w-lg');
+    }
+
+    function scanBerthQrCode(rawCode) {
+      const code = String(rawCode || '').trim().toUpperCase();
+      if (!code) { showToast('受付QRコードを入力してください', 'warning'); return; }
+      const r = (STATE.berthReservations || []).find(x => x.qrCode.toUpperCase() === code);
+      if (!r) { showToast(`該当する予約 (${code}) が見つかりません`, 'error'); return; }
+      if (r.status === 'reserved') {
+        checkInBerthReservation(r.id, 'QR受付');
+      } else if (r.status === 'called') {
+        startBerthDocking(r.id);
+      } else {
+        showToast(`${code} は既に「${BERTH_RES_STATUS_META[r.status]?.label || r.status}」です`, 'info');
+      }
+      showBerthQrModal(r.id);
+    }
+
+    function openBerthDetailModal(resId) {
+      const r = getBerthReservationById(resId);
+      if (!r) return;
+      STATE.ui.selectedBerthResId = resId;
+      const b = getBerthById(r.berthId);
+      const dep = getDepot(r.depotId);
+      const allDepot = (STATE.berthReservations || []).filter(x => x.depotId === r.depotId);
+      const issues = evaluateBerthIssues(r, allDepot);
+      const dm = BERTH_DIRECTION_META[r.direction] || BERTH_DIRECTION_META.outbound;
+      const sm = BERTH_RES_STATUS_META[r.status] || BERTH_RES_STATUS_META.reserved;
+      openModal(`
+        <div class="p-4 border-b border-[var(--border)] flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-bold flex items-center gap-2"><span>${esc(r.carrierName)}</span><span class="px-2 py-0.5 rounded border text-xs ${dm.cls}">${esc(dm.label)}</span></h3>
+            <div class="text-xs text-[var(--muted-foreground)] font-mono mt-0.5">${esc(r.qrCode)} ／ ${esc(dep ? dep.name : r.depotId)}</div>
+          </div>
+          <button type="button" onclick="closeModal()" class="p-1.5 rounded border border-[var(--border)]">✕</button>
+        </div>
+        <div class="p-5 space-y-3 text-xs">
+          ${issues.length ? `<div class="rounded-lg border tint-error p-2.5 space-y-1 font-semibold">${issues.map(i => `<div>⚠ ${esc(i.label)}</div>`).join('')}</div>` : ''}
+          <div class="grid grid-cols-2 gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] p-3">
+            <div><span class="text-[var(--muted-foreground)] block">バース</span><strong>${esc(b ? `${b.code} ${b.name}` : '未割当')}</strong></div>
+            <div><span class="text-[var(--muted-foreground)] block">予約時間枠</span><strong class="font-mono">${esc(r.startTime)}–${esc(r.endTime)}</strong></div>
+            <div><span class="text-[var(--muted-foreground)] block">車両 / 運転手</span><strong>${esc(r.plate)} / ${esc(r.driverName)}</strong></div>
+            <div><span class="text-[var(--muted-foreground)] block">車格 / 温度 / 荷量</span><strong>${r.classTon}t ・ ${TEMP_META[r.temp]?.label || r.temp} ・ ${r.palletCount}PL</strong></div>
+            <div><span class="text-[var(--muted-foreground)] block">ステータス</span><span class="px-2 py-0.5 rounded-full border font-semibold ${sm.cls}">${esc(sm.label)}</span></div>
+            <div><span class="text-[var(--muted-foreground)] block">受付 / 呼出 / 待機</span><span class="font-mono">${esc(r.checkedInAt || '--:--')} / ${esc(r.calledAt || '--:--')} / ${r.waitMin || 0}分</span></div>
+          </div>
+          ${r.memo ? `<div class="text-[var(--muted-foreground)]">メモ: ${esc(r.memo)}</div>` : ''}
+          <div class="flex flex-wrap gap-2 pt-2 border-t border-[var(--border)]">
+            ${r.status === 'reserved' ? `<button type="button" onclick="checkInBerthReservation('${r.id}','受付操作'); closeModal();" class="px-3 py-2 rounded-lg border tint-warning font-bold">構内受付済にする</button>` : ''}
+            ${r.status === 'waiting' ? `<button type="button" onclick="callBerthReservation('${r.id}','${r.berthId || ''}'); closeModal();" class="px-3 py-2 rounded-lg font-bold" style="background:var(--primary); color:var(--primary-foreground);">PWA呼出</button>` : ''}
+            ${r.status === 'called' ? `<button type="button" onclick="startBerthDocking('${r.id}'); closeModal();" class="px-3 py-2 rounded-lg font-bold" style="background:var(--primary); color:var(--primary-foreground);">接車・荷役開始</button>` : ''}
+            ${r.status === 'docked' ? `<button type="button" onclick="completeBerthReservation('${r.id}'); closeModal();" class="px-3 py-2 rounded-lg font-bold" style="background:var(--success); color:var(--primary-foreground);">完了・退場</button>` : ''}
+            <button type="button" onclick="showBerthQrModal('${r.id}')" class="px-3 py-2 rounded-lg border tint-primary font-bold">受付QR表示</button>
+            <button type="button" onclick="openBerthReservationModal('${r.id}')" class="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] font-semibold">予約編集</button>
+          </div>
+        </div>
+      `, 'max-w-lg');
+    }
+
+    function openBerthReservationModal(resId = null, preset = {}) {
+      const existing = resId ? getBerthReservationById(resId) : null;
+      const defDepot = existing ? existing.depotId : (preset.depotId || getActiveBerthDepotId());
+      const depBerths = getDepotBerths(defDepot);
+      const defPartnerId = existing ? existing.partnerId : (preset.partnerId || '');
+      const defCarrier = existing ? existing.carrierName : (defPartnerId ? (getPartner(defPartnerId)?.name || '') : '');
+      const defDir = existing ? existing.direction : 'inbound';
+      const defTemp = existing ? existing.temp : 'chilled';
+      const defTon = existing ? existing.classTon : 4;
+      const defBerth = existing ? existing.berthId : (pickBestBerthFor(defDepot, defDir, defTemp, defTon)?.id || depBerths[0]?.id || '');
+
+      openModal(`
+        <div class="p-4 border-b border-[var(--border)] flex items-center justify-between">
+          <h3 class="text-sm font-bold">${existing ? `バース予約編集：${esc(existing.qrCode)}` : '新規バース予約 / 当日飛込受付'}</h3>
+          <button type="button" onclick="closeModal()" class="p-1.5 rounded border border-[var(--border)]">✕</button>
+        </div>
+        <div class="p-5 space-y-3 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label class="space-y-1">
+              <span class="font-bold block">拠点</span>
+              <select id="brhDepot" onchange="refreshBerthModalBerths()" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]">
+                ${DEPOTS.map(d => `<option value="${d.id}" ${d.id === defDepot ? 'selected' : ''}>${esc(d.short)} (${esc(d.name)})</option>`).join('')}
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold block">業務区分</span>
+              <select id="brhDir" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]">
+                <option value="outbound" ${defDir === 'outbound' ? 'selected' : ''}>出荷（積込）</option>
+                <option value="inbound" ${defDir === 'inbound' ? 'selected' : ''}>入荷（荷下ろし）</option>
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold block">希望バース</span>
+              <select id="brhBerth" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]">
+                ${depBerths.map(b => `<option value="${b.id}" ${b.id === defBerth ? 'selected' : ''}>${esc(b.code)} ${esc(b.name)} (${b.maxTon}t・${BERTH_DIRECTION_META[b.direction].short})</option>`).join('')}
+              </select>
+            </label>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <label class="space-y-1"><span class="font-bold block">開始</span><input id="brhStart" type="time" value="${esc(existing?.startTime || '11:00')}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)] tabular-nums"/></label>
+            <label class="space-y-1"><span class="font-bold block">終了</span><input id="brhEnd" type="time" value="${esc(existing?.endTime || '11:45')}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)] tabular-nums"/></label>
+            <label class="space-y-1">
+              <span class="font-bold block">温度帯</span>
+              <select id="brhTemp" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]">
+                <option value="dry" ${defTemp === 'dry' ? 'selected' : ''}>ドライ(常温)</option>
+                <option value="chilled" ${defTemp === 'chilled' ? 'selected' : ''}>チルド(冷蔵)</option>
+                <option value="frozen" ${defTemp === 'frozen' ? 'selected' : ''}>フローズン(冷凍)</option>
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="font-bold block">車格</span>
+              <select id="brhTon" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]">
+                <option value="2" ${defTon == 2 ? 'selected' : ''}>2t</option>
+                <option value="4" ${defTon == 4 ? 'selected' : ''}>4t</option>
+                <option value="10" ${defTon == 10 ? 'selected' : ''}>10t大型</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label class="space-y-1 sm:col-span-2"><span class="font-bold block">運送会社 / 荷主・メーカー名 <span class="text-[var(--error)]">*</span></span><input id="brhCarrier" type="text" value="${esc(defCarrier)}" placeholder="例：〇〇食品メーカー 幹線便" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/></label>
+            <label class="space-y-1"><span class="font-bold block">パレット数</span><input id="brhPallets" type="number" min="1" max="30" value="${esc(existing?.palletCount || 10)}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)] tabular-nums"/></label>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label class="space-y-1"><span class="font-bold block">車両ナンバー</span><input id="brhPlate" type="text" value="${esc(existing?.plate || '品川 100 ま 55-20')}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/></label>
+            <label class="space-y-1"><span class="font-bold block">ドライバー氏名</span><input id="brhDriver" type="text" value="${esc(existing?.driverName || '佐々木 隆')}" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/></label>
+          </div>
+          <label class="space-y-1 block"><span class="font-bold block">備考・特記</span><input id="brhMemo" type="text" value="${esc(existing?.memo || '')}" placeholder="例：フォーク荷役希望・冷凍品先行" class="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)]"/></label>
+          <input id="brhPartnerId" type="hidden" value="${esc(defPartnerId)}"/>
+          ${!existing ? `
+            <label class="inline-flex items-center gap-2 font-semibold cursor-pointer">
+              <input id="brhWalkIn" type="checkbox" class="w-4 h-4 accent-[var(--primary)]"/>
+              <span>当日飛込受付（保存後すぐに「構内待機キュー」へ登録する）</span>
+            </label>
+          ` : ''}
+          <div class="pt-3 border-t border-[var(--border)] flex justify-end gap-2">
+            <button type="button" onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--content)] font-semibold">キャンセル</button>
+            <button type="button" onclick="saveBerthReservationModal(${existing ? `'${existing.id}'` : 'null'})" class="px-4 py-2 rounded-lg font-bold" style="background:var(--primary); color:var(--primary-foreground);">${existing ? '変更を保存' : '予約登録・QR発行'}</button>
+          </div>
+        </div>
+      `, 'max-w-2xl');
+    }
+
+    function refreshBerthModalBerths() {
+      const depId = document.getElementById('brhDepot')?.value || 'DEP-01';
+      const sel = document.getElementById('brhBerth');
+      if (!sel) return;
+      sel.innerHTML = getDepotBerths(depId).map(b => `<option value="${b.id}">${esc(b.code)} ${esc(b.name)} (${b.maxTon}t・${BERTH_DIRECTION_META[b.direction].short})</option>`).join('');
+    }
+
+    function saveBerthReservationModal(existingId) {
+      const depotId = document.getElementById('brhDepot')?.value || 'DEP-01';
+      const direction = document.getElementById('brhDir')?.value || 'inbound';
+      const berthId = document.getElementById('brhBerth')?.value || null;
+      const startTime = document.getElementById('brhStart')?.value || '11:00';
+      const endTime = document.getElementById('brhEnd')?.value || '11:45';
+      const temp = document.getElementById('brhTemp')?.value || 'chilled';
+      const classTon = Number(document.getElementById('brhTon')?.value || 4);
+      const carrierName = (document.getElementById('brhCarrier')?.value || '').trim();
+      const plate = (document.getElementById('brhPlate')?.value || '').trim() || '未定';
+      const driverName = (document.getElementById('brhDriver')?.value || '').trim() || '未定';
+      const palletCount = Math.max(1, Number(document.getElementById('brhPallets')?.value || 10));
+      const memo = (document.getElementById('brhMemo')?.value || '').trim();
+      const partnerId = (document.getElementById('brhPartnerId')?.value || '').trim() || null;
+      const isWalkIn = Boolean(document.getElementById('brhWalkIn')?.checked);
+
+      if (!carrierName) { showToast('運送会社 / 荷主・メーカー名を入力してください', 'warning'); return; }
+      if (toMin(startTime) >= toMin(endTime)) { showToast('終了時刻は開始時刻より後にしてください', 'error'); return; }
+
+      STATE.berthReservations = STATE.berthReservations || [];
+      let rec = existingId ? getBerthReservationById(existingId) : null;
+      if (rec) {
+        Object.assign(rec, { depotId, direction, berthId, startTime, endTime, temp, classTon, carrierName, plate, driverName, palletCount, memo });
+        showToast(`${rec.qrCode} のバース予約を更新しました`, 'success');
+      } else {
+        const ymd = STATE.ui.activeDate.replace(/-/g, '').slice(2);
+        const qrCode = `BRH-${ymd}-${String(STATE.berthReservations.length + 101).padStart(3, '0')}`;
+        const nowFull = formatNowTime();
+        rec = {
+          id: uid('BRES'),
+          qrCode,
+          depotId,
+          berthId,
+          direction,
+          tripId: null,
+          vehicleId: null,
+          partnerId,
+          ownership: partnerId ? 'partner' : 'external',
+          carrierName,
+          plate,
+          driverName,
+          classTon,
+          temp,
+          palletCount,
+          startTime,
+          endTime,
+          status: isWalkIn ? 'waiting' : 'reserved',
+          checkedInAt: isWalkIn ? nowFull.slice(0, 5) : '',
+          calledAt: '',
+          dockedAt: '',
+          completedAt: '',
+          waitMin: isWalkIn ? 1 : 0,
+          isWalkIn,
+          memo
+        };
+        STATE.berthReservations.unshift(rec);
+        STATE.ui.berthDepotId = depotId;
+        showToast(`${qrCode}（${carrierName}）を${isWalkIn ? '当日飛込で構内待機キューへ' : ''}登録しました`, 'success');
+      }
+      renderAll();
+      showBerthQrModal(rec.id);
+    }
+
+    function renderBerthsScreen() {
+      const depotId = getActiveBerthDepotId();
+      const dep = getDepot(depotId) || DEPOTS[0];
+      const berths = getDepotBerths(depotId);
+      const allDepotRes = (STATE.berthReservations || []).filter(r => r.depotId === depotId);
+      const dockedCnt = allDepotRes.filter(r => r.status === 'docked').length;
+      const waitList = allDepotRes.filter(r => r.status === 'waiting');
+      const over30Cnt = waitList.filter(r => (r.waitMin || 0) >= 30).length;
+      const queueList = allDepotRes.filter(r => r.status === 'waiting' || r.status === 'called')
+        .sort((a, b) => (b.waitMin || 0) - (a.waitMin || 0));
+      const waitedAll = allDepotRes.filter(r => (r.waitMin || 0) > 0);
+      const avgWait = waitedAll.length ? Math.round(waitedAll.reduce((s, r) => s + (r.waitMin || 0), 0) / waitedAll.length) : 0;
+      const outCnt = allDepotRes.filter(r => r.direction === 'outbound').length;
+      const inCnt = allDepotRes.filter(r => r.direction === 'inbound').length;
+      const occPct = berths.length ? Math.min(100, Math.round((dockedCnt / berths.length) * 100)) : 0;
+
+      const tStart = 330, tSpan = 750; // 05:30 - 18:00 (12.5h)
+      const hours = ['06:00','07:00','08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00'];
+      const nowPct = getDateKind(STATE.ui.activeDate) === 'today' ? ((575 - tStart) / tSpan) * 100 : null;
+
+      return `
+        ${renderDateContextBar()}
+
+        <div class="berth-stage space-y-4">
+          <!-- Depot Selector Pills -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap gap-1.5">
+              ${DEPOTS.map(d => {
+                const wc = (STATE.berthReservations || []).filter(r => r.depotId === d.id && (r.status === 'waiting' || r.status === 'called')).length;
+                const oc = (STATE.berthReservations || []).filter(r => r.depotId === d.id && r.status === 'waiting' && (r.waitMin || 0) >= 30).length;
+                const act = d.id === depotId;
+                return `<button type="button" onclick="STATE.ui.berthDepotId='${d.id}'; if(STATE.ui.depotFilter.startsWith('DEP-')) STATE.ui.depotFilter='${d.id}'; renderAll();"
+                  class="px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition ${act ? 'tint-primary' : 'border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]'}">
+                  <span>${esc(d.short)}</span>
+                  <span class="text-[var(--muted-foreground)] font-semibold">(${getDepotBerths(d.id).length})</span>
+                  ${wc > 0 ? `<span class="px-1.5 py-0.5 rounded-full border leading-none tabular-nums ${oc > 0 ? 'tint-error' : 'tint-warning'}">${wc}</span>` : ''}
+                </button>`;
+              }).join('')}
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="openBerthQrScannerModal()" class="px-3 py-1.5 rounded-lg border tint-primary font-bold">📷 受付QRスキャン</button>
+              <button type="button" onclick="openBerthReservationModal()" class="px-3 py-1.5 rounded-lg font-bold" style="background:var(--primary); color:var(--primary-foreground);">＋ 新規予約 / 飛込受付</button>
+              <button type="button" onclick="exportBerthCsv()" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] font-semibold hover:border-[var(--primary)]">バース実績CSV</button>
+            </div>
+          </div>
+
+          <!-- 4 KPI Cards -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5">
+              <div class="text-[var(--muted-foreground)] font-medium">接車・荷役中 / バース稼働率</div>
+              <div class="mt-1 flex items-baseline gap-2 tabular-nums"><span class="text-2xl font-extrabold" style="color:var(--primary);">${dockedCnt} / ${berths.length}</span><span class="text-[var(--muted-foreground)] font-semibold">基</span></div>
+              <div class="text-[var(--muted-foreground)] mt-0.5 tabular-nums">現在稼働率 ${occPct}%（${esc(dep.name)}）</div>
+            </div>
+            <div class="rounded-xl border ${over30Cnt > 0 ? 'tint-error' : 'border-[var(--border)] bg-[var(--card)]'} p-3.5">
+              <div class="font-medium ${over30Cnt > 0 ? '' : 'text-[var(--muted-foreground)]'}">構内待機（受付済）</div>
+              <div class="mt-1 flex items-baseline gap-2 tabular-nums"><span class="text-2xl font-extrabold" style="color:${over30Cnt > 0 ? 'var(--error)' : 'var(--warning)'};">${waitList.length}</span><span class="text-[var(--muted-foreground)] font-semibold">台</span></div>
+              <div class="mt-0.5 font-semibold tabular-nums">${over30Cnt > 0 ? `⚠ 30分超過 ${over30Cnt}台（至急呼出推奨）` : '30分超過なし'}</div>
+            </div>
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5">
+              <div class="text-[var(--muted-foreground)] font-medium">平均構内待機時間</div>
+              <div class="mt-1 flex items-baseline gap-2 tabular-nums"><span class="text-2xl font-extrabold" style="color:${avgWait >= 25 ? 'var(--warning)' : 'var(--success)'};">${avgWait}</span><span class="text-[var(--muted-foreground)] font-semibold">分</span></div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">2024年問題目安：30分以内</div>
+            </div>
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5">
+              <div class="text-[var(--muted-foreground)] font-medium">本日予約（出荷 / 入荷）</div>
+              <div class="mt-1 flex items-baseline gap-2 tabular-nums"><span class="text-2xl font-extrabold">${allDepotRes.length}</span><span class="text-[var(--muted-foreground)] font-semibold">件</span></div>
+              <div class="text-[var(--muted-foreground)] mt-0.5 tabular-nums">出荷(積込) ${outCnt} / 入荷(荷下ろし) ${inCnt}</div>
+            </div>
+          </div>
+
+          <!-- Berth Timeline Gantt (05:30 - 18:00) -->
+          <section class="rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+            <div class="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--content)] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="font-bold text-sm">${esc(dep.name)} バース・タイムライン（05:30–18:00）</div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2 py-0.5 rounded border tint-primary font-semibold">出荷（積込）</span>
+                <span class="px-2 py-0.5 rounded border tint-chart4 font-semibold">入荷（荷下ろし）</span>
+                <span class="px-2 py-0.5 rounded border tint-error font-semibold">⚠ 重複・超過・不適合</span>
+              </div>
+            </div>
+            <div class="overflow-x-auto thin-scroll">
+              <div class="min-w-[1160px]">
+                <!-- Header ruler -->
+                <div class="flex border-b border-[var(--border)] bg-[var(--content)] text-xs text-[var(--muted-foreground)]">
+                  <div class="w-[215px] shrink-0 px-3 py-2 font-semibold border-r border-[var(--border)]">バース / 設備・状態</div>
+                  <div class="flex-1 relative h-8 tabular-nums">
+                    ${hours.map(h => {
+                      const pct = ((toMin(h) - tStart) / tSpan) * 100;
+                      return `<span class="absolute top-1.5 -translate-x-1/2 font-mono font-semibold" style="left:${pct}%;">${h.slice(0,2)}</span>`;
+                    }).join('')}
+                  </div>
+                </div>
+                <!-- Berth rows -->
+                ${berths.map(b => {
+                  const dirM = BERTH_DIRECTION_META[b.direction] || BERTH_DIRECTION_META.both;
+                  const bResList = allDepotRes.filter(r => r.berthId === b.id);
+                  const liveDocked = bResList.some(r => r.status === 'docked');
+                  const liveCalled = bResList.some(r => r.status === 'called');
+                  return `
+                    <div class="flex border-b border-[var(--border)] last:border-b-0">
+                      <div class="w-[215px] shrink-0 px-3 py-2.5 border-r border-[var(--border)] space-y-1 text-xs bg-[var(--card)]">
+                        <div class="flex items-center justify-between gap-1.5">
+                          <span class="font-mono font-extrabold text-sm">${esc(b.code)}</span>
+                          <span class="px-1.5 py-0.5 rounded border font-semibold ${liveDocked ? 'tint-chart2' : liveCalled ? 'tint-primary' : 'tint-success'}">${liveDocked ? '荷役中' : liveCalled ? '呼出中' : '空き'}</span>
+                        </div>
+                        <div class="font-bold truncate">${esc(b.name)}</div>
+                        <div class="flex flex-wrap gap-1">
+                          <span class="px-1.5 py-0.5 rounded border font-semibold ${dirM.cls}">${esc(dirM.short)}</span>
+                          <span class="px-1.5 py-0.5 rounded border tint-muted font-semibold">〜${b.maxTon}t</span>
+                          ${b.temps.map(t => `<span class="px-1.5 py-0.5 rounded border font-semibold ${TEMP_META[t]?.cls || 'tint-muted'}">${TEMP_META[t]?.short || t}</span>`).join('')}
+                          ${b.hasLeveler ? `<span class="px-1 rounded border tint-muted">レベラー</span>` : ''}
+                          ${b.hasPG ? `<span class="px-1 rounded border tint-muted">PG</span>` : ''}
+                        </div>
+                      </div>
+                      ${(() => {
+                        const laneEnds = [];
+                        const placed = bResList.slice().sort((a, z) => toMin(a.startTime) - toMin(z.startTime)).map(r => {
+                          const rs = Math.max(tStart, toMin(r.startTime));
+                          const re = Math.min(tStart + tSpan, Math.max(rs + 25, toMin(r.endTime)));
+                          let lane = laneEnds.findIndex(endT => endT <= rs);
+                          if (lane === -1) { lane = laneEnds.length; laneEnds.push(re); }
+                          else laneEnds[lane] = re;
+                          return { r, rs, re, lane };
+                        });
+                        const numLanes = Math.max(1, laneEnds.length);
+                        const rowH = numLanes === 1 ? 68 : numLanes * 44 + 12;
+                        return `<div class="flex-1 relative berth-gantt-grid bg-[var(--card)]" style="min-height:${rowH}px;">
+                          ${nowPct !== null ? `<div class="absolute inset-y-0 w-0.5 z-10 pointer-events-none" style="left:${nowPct}%; background:var(--error);"></div>` : ''}
+                          ${placed.map(({ r, rs, re, lane }) => {
+                            const left = ((rs - tStart) / tSpan) * 100;
+                            const width = Math.max(6.2, ((re - rs) / tSpan) * 100);
+                            const issues = evaluateBerthIssues(r, allDepotRes);
+                            const hasErr = issues.some(i => i.severe);
+                            const barCls = hasErr ? 'tint-error' : r.status === 'completed' ? 'tint-success' : r.direction === 'inbound' ? 'tint-chart4' : 'tint-primary';
+                            const shortTitle = r.vehicleId ? r.vehicleId : r.carrierName.slice(0, 6);
+                            const topPx = numLanes === 1 ? 10 : 6 + lane * 44;
+                            const hPx = numLanes === 1 ? 48 : 38;
+                            return `
+                              <button type="button" onclick="openBerthDetailModal('${r.id}')" class="berth-bar ${barCls}" style="left:${left}%; width:${width}%; top:${topPx}px; height:${hPx}px; bottom:auto;" title="${esc(`${r.startTime}-${r.endTime} ${r.carrierName} (${BERTH_RES_STATUS_META[r.status]?.label})`)}">
+                                <div class="font-bold truncate">${hasErr ? '⚠' : ''}${r.direction === 'inbound' ? '入' : '出'} ${esc(shortTitle)}</div>
+                                <div class="truncate opacity-85 tabular-nums">${esc(r.startTime)} ${esc(BERTH_RES_STATUS_META[r.status]?.short)}</div>
+                              </button>
+                            `;
+                          }).join('')}
+                        </div>`;
+                      })()}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          </section>
+
+          <!-- Lower 2-Column Ops Panel -->
+          <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+            <!-- Yard Queue & Call Controls -->
+            <section class="xl:col-span-5 rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+              <div class="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--content)] flex items-center justify-between">
+                <span class="font-bold text-sm">構内待機・呼出キュー</span>
+                <span class="px-2 py-0.5 rounded-full border font-bold tabular-nums ${over30Cnt > 0 ? 'tint-error' : 'tint-warning'}">${queueList.length} 台</span>
+              </div>
+              <div class="p-3 space-y-2.5 max-h-[480px] overflow-y-auto thin-scroll">
+                ${queueList.length === 0 ? `<div class="p-6 text-center text-xs text-[var(--muted-foreground)]">現在、構内待機中・呼出中の車両はありません。</div>` : queueList.map(r => {
+                  const isOver = r.status === 'waiting' && (r.waitMin || 0) >= 30;
+                  const dm = BERTH_DIRECTION_META[r.direction] || BERTH_DIRECTION_META.outbound;
+                  return `
+                    <div class="rounded-lg border p-3 space-y-2 text-xs ${isOver ? 'tint-error' : r.status === 'called' ? 'tint-primary' : 'border-[var(--border)] bg-[var(--content)]'}">
+                      <div class="flex flex-wrap items-center justify-between gap-1.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <span class="px-1.5 py-0.5 rounded border font-bold ${dm.cls}">${esc(dm.short)}</span>
+                          <span class="font-bold text-[var(--foreground)]">${esc(r.carrierName)}</span>
+                          <span class="font-mono text-[var(--muted-foreground)]">${r.classTon}t・${TEMP_META[r.temp]?.short || r.temp}</span>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full border font-bold tabular-nums ${r.status === 'called' ? 'tint-primary' : isOver ? 'tint-error' : 'tint-warning'}">
+                          ${r.status === 'called' ? '呼出中' : `待機 ${r.waitMin || 0}分`}
+                        </span>
+                      </div>
+                      <div class="text-[var(--muted-foreground)] tabular-nums">受付 ${esc(r.checkedInAt || '--:--')} ／ 予約 ${esc(r.startTime)}–${esc(r.endTime)} ／ ${esc(r.plate)}（${esc(r.driverName)}）</div>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <select id="queueBerth_${r.id}" class="flex-1 min-w-[140px] px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] font-semibold">
+                          ${berths.map(b => {
+                            const busy = allDepotRes.some(o => o.id !== r.id && o.berthId === b.id && o.status === 'docked');
+                            const bad = b.maxTon < r.classTon || !b.temps.includes(r.temp);
+                            const tag = bad ? '⚠不適合' : busy ? '使用中' : '空き・適合';
+                            return `<option value="${b.id}" ${b.id === r.berthId ? 'selected' : ''}>${esc(b.code)} ${esc(b.name)} [${tag}]</option>`;
+                          }).join('')}
+                        </select>
+                        ${r.status === 'waiting' ? `
+                          <button type="button" onclick="callBerthReservation('${r.id}', document.getElementById('queueBerth_${r.id}').value)" class="px-2.5 py-1.5 rounded font-bold shrink-0" style="background:var(--primary); color:var(--primary-foreground);">割当・PWA呼出</button>
+                        ` : `
+                          <button type="button" onclick="startBerthDocking('${r.id}')" class="px-2.5 py-1.5 rounded font-bold shrink-0" style="background:var(--success); color:var(--primary-foreground);">接車・荷役開始</button>
+                        `}
+                        <button type="button" onclick="showBerthQrModal('${r.id}')" class="px-2 py-1.5 rounded border border-[var(--border)] bg-[var(--card)] font-semibold shrink-0">受付QR</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+
+            <!-- Searchable Reservation List -->
+            <section class="xl:col-span-7 rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden min-w-0">
+              <div class="p-3 border-b border-[var(--border)] space-y-2 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-bold text-sm">出荷・入荷 バース予約一覧</span>
+                  <input id="berthSearchInput" type="text" value="${esc(STATE.ui.berthSearch || '')}"
+                    oninput="updateBerthSearch(this.value, this.selectionStart, event)"
+                    placeholder="受付ID・車両・運送会社・バース名で検索..."
+                    class="w-full sm:w-64 px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--content)] focus:outline-none focus:border-[var(--primary)]"/>
+                </div>
+                <div class="flex flex-wrap gap-1">
+                  ${[['all', '全区分'], ['outbound', '出荷（積込）'], ['inbound', '入荷（荷下ろし）']].map(([k, lbl]) => `
+                    <button type="button" onclick="STATE.ui.berthDirectionFilter='${k}'; renderAll();" class="px-2.5 py-0.5 rounded-full border font-semibold ${STATE.ui.berthDirectionFilter === k ? 'tint-primary' : 'border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]'}">${lbl}</button>
+                  `).join('')}
+                  <span class="mx-1 text-[var(--border)]">|</span>
+                  ${[['all', '全状態'], ['active_queue', '待機・呼出'], ['docked', '荷役中'], ['reserved', '予約済'], ['completed', '完了']].map(([k, lbl]) => `
+                    <button type="button" onclick="STATE.ui.berthStatusFilter='${k}'; renderAll();" class="px-2.5 py-0.5 rounded-full border font-semibold ${STATE.ui.berthStatusFilter === k ? 'tint-chart4' : 'border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)]'}">${lbl}</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div id="berthListHost" class="max-h-[480px] overflow-y-auto thin-scroll">${renderBerthListTableHtml(depotId)}</div>
+            </section>
+          </div>
+        </div>
+      `;
+    }
+
     function renderPartnerPortal() {
       const partner = getPartner(STATE.ui.partnerId) || STATE.partners[0];
       const partnerTrips = STATE.trips.filter(t => getVehicle(t.vehicleId)?.partnerId === partner.id);
@@ -9089,6 +10229,7 @@
           <button onclick="STATE.ui.partnerTab='requests'; renderAll();" class="px-3.5 py-2 text-xs font-semibold border-b-2 ${STATE.ui.partnerTab==='requests'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">配車依頼管理 (${pending.length})</button>
           <button onclick="STATE.ui.partnerTab='status'; renderAll();" class="px-3.5 py-2 text-xs font-semibold border-b-2 ${STATE.ui.partnerTab==='status'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">運行・動態状況</button>
           <button onclick="STATE.ui.partnerTab='payouts'; renderAll();" class="px-3.5 py-2 text-xs font-semibold border-b-2 ${STATE.ui.partnerTab==='payouts'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">傭車支払明細</button>
+          <button onclick="STATE.ui.partnerTab='berths'; renderAll();" class="px-3.5 py-2 text-xs font-semibold border-b-2 ${STATE.ui.partnerTab==='berths'?'border-[var(--primary)] text-[var(--primary)]':'border-transparent text-[var(--muted-foreground)]'}">バース予約・受付QR (${(STATE.berthReservations||[]).filter(r => r.partnerId === partner.id).length})</button>
         </div>
 
         ${STATE.ui.partnerTab === 'requests' ? `
@@ -9164,7 +10305,57 @@
               </tbody>
             </table>
           </div>
-        ` : `
+        ` : STATE.ui.partnerTab === 'berths' ? (() => {
+          const pResList = (STATE.berthReservations || []).filter(r => r.partnerId === partner.id);
+          return `
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="text-sm font-bold">出荷・入荷 バース予約 &amp; 受付QR管理</div>
+                  <div class="text-[var(--muted-foreground)] mt-0.5">受託便の積込バースや幹線入荷バースの枠予約・時間変更・受付QR表示が行えます。</div>
+                </div>
+                <button type="button" onclick="openBerthReservationModal(null, { partnerId: '${partner.id}' })" class="px-3 py-1.5 rounded-md font-bold" style="background:var(--primary); color:var(--primary-foreground);">＋ 出荷/入荷バース予約</button>
+              </div>
+              <div class="overflow-x-auto thin-scroll">
+                <table class="w-full border-collapse min-w-[680px]">
+                  <thead>
+                    <tr class="border-b border-[var(--border)] text-left text-[var(--muted-foreground)] bg-[var(--content)]">
+                      <th class="py-2 px-3 font-semibold">受付ID</th>
+                      <th class="py-2 px-2 font-semibold">区分</th>
+                      <th class="py-2 px-2 font-semibold">拠点 / バース</th>
+                      <th class="py-2 px-2 font-semibold">予約枠</th>
+                      <th class="py-2 px-2 font-semibold">車両 / 温度帯</th>
+                      <th class="py-2 px-2 font-semibold">状態</th>
+                      <th class="py-2 px-3 font-semibold text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[var(--border)]">
+                    ${pResList.length === 0 ? `<tr><td colspan="7" class="py-6 text-center text-[var(--muted-foreground)]">予約はまだありません。「＋ 出荷/入荷バース予約」から登録できます。</td></tr>` : pResList.map(r => {
+                      const dep = getDepot(r.depotId);
+                      const b = getBerthById(r.berthId);
+                      const dm = BERTH_DIRECTION_META[r.direction] || BERTH_DIRECTION_META.outbound;
+                      const sm = BERTH_RES_STATUS_META[r.status] || BERTH_RES_STATUS_META.reserved;
+                      return `<tr class="surface-hover">
+                        <td class="py-2.5 px-3 font-mono font-bold">${esc(r.qrCode)}</td>
+                        <td class="py-2.5 px-2"><span class="px-2 py-0.5 rounded border font-semibold ${dm.cls}">${esc(dm.short)}</span></td>
+                        <td class="py-2.5 px-2"><strong>${esc(dep ? dep.short : r.depotId)}</strong> / ${esc(b ? `${b.code} ${b.name}` : '未割当')}</td>
+                        <td class="py-2.5 px-2 font-mono tabular-nums">${esc(r.startTime)}–${esc(r.endTime)}</td>
+                        <td class="py-2.5 px-2">${esc(r.plate)} <span class="px-1.5 py-0.5 rounded border ${TEMP_META[r.temp]?.cls || 'tint-muted'}">${TEMP_META[r.temp]?.short || r.temp}</span></td>
+                        <td class="py-2.5 px-2"><span class="px-2 py-0.5 rounded-full border font-semibold ${sm.cls}">${esc(sm.short)}</span></td>
+                        <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div class="inline-flex gap-1.5">
+                            <button type="button" onclick="showBerthQrModal('${r.id}')" class="px-2 py-1 rounded border tint-primary font-semibold">受付QR</button>
+                            <button type="button" onclick="openBerthReservationModal('${r.id}')" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] font-semibold">時間・バース変更</button>
+                          </div>
+                        </td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        })() : `
           <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="text-sm font-bold">2026年12月度 傭車支払明細プレビュー</div>
@@ -9954,6 +11145,7 @@ csv_demo_261227_01,ORD-201,DEP-01,WMS連携テスト荷主,品川ベイテスト
         case 'fleet':       mc.innerHTML = renderFleetMap(); break;
         case 'rollcall':     mc.innerHTML = renderRollCallScreen(); break;
         case 'instructions': mc.innerHTML = renderInstructionsScreen(); break;
+        case 'berths':       mc.innerHTML = renderBerthsScreen(); break;
         case 'driver':       mc.innerHTML = renderDriverPwa(); attachSignaturePad(); break;
         case 'partner':     mc.innerHTML = renderPartnerPortal(); break;
         case 'pnl':         mc.innerHTML = renderPnLAnalytics(); break;
@@ -9982,6 +11174,7 @@ csv_demo_261227_01,ORD-201,DEP-01,WMS連携テスト荷主,品川ベイテスト
       else if (el.id === 'driverSearchInput') updateDriverSearch(el.value, el.selectionStart);
       else if (el.id === 'rollCallSearchInput') updateRollCallSearch(el.value, el.selectionStart);
       else if (el.id === 'instructionSearchInput') updateInstructionSearch(el.value, el.selectionStart);
+      else if (el.id === 'berthSearchInput') updateBerthSearch(el.value, el.selectionStart);
     });
 
     renderAll();
